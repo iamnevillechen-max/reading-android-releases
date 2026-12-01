@@ -119,6 +119,33 @@
     "phoneSpecificCrashTraceObtained": false
   },
   "publication": {
-    "status": "candidate acceptance complete; public downloads checked after promotion"
+    "release": "https://github.com/iamnevillechen-max/reading-android-releases/releases/tag/v1.2.9",
+    "latestVersion": "1.2.9",
+    "stableUpdateManifestVerified": true,
+    "serverAssetsChecked": 4,
+    "publicDownloads": [
+      {
+        "file": "Reader.apk",
+        "bytes": 30836618,
+        "sha256": "becda9aab809509ef526eb4a5197d513288457c51298895bffdb711c866458f8"
+      },
+      {
+        "file": "Reader-1.2.9-source.zip",
+        "bytes": 9805312,
+        "sha256": "b29baa44e9318fb1db3960dd5d4023d2e1d7a4bc3517427118bcd2b3644ebe49"
+      },
+      {
+        "file": "VerifiedBookSources.json",
+        "bytes": 34895,
+        "sha256": "f2abd814950973cc87a9ee7b0a1c5101252635fa6089f9b6eb88454479a50ee1"
+      },
+      {
+        "file": "update.json",
+        "bytes": 949,
+        "sha256": "ff3af2ce1a9f2a50114efe65ff5f175deb51fff0ae04b66c1430b1b40691f94a"
+      }
+    ],
+    "verificationRun": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/45621471827",
+    "verificationLocation": "GitHub-hosted Ubuntu runner, unauthenticated public downloads"
   }
 }

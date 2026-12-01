@@ -1,5 +1,11 @@
 # 阅读开发
 
+后续开发优先使用 Codex 云端，Android 编译和模拟器回归使用项目的 GitHub Actions，以减轻电脑负担。云端检出所有者仓库的 `android-source` 分支，Android 工程在 `upstream/`。反馈服务可在仓库根目录用 Node.js 24 执行 `node --test server/feedback/worker.test.mjs`。云端单仓库生成构建归档可用 `git archive --format=tar.gz --output=Reader-build-input.tar.gz HEAD upstream server/shared/content-quality-v1.json`。发布签名仍由原发布渠道保管。[云端开发源码](https://github.com/iamnevillechen-max/reading-android-releases/tree/android-source)
+
+## 2026-12-01｜DEV-022｜1.2.10 聽書起播修復
+
+使用 SceneVox 雲端整章測試重現：冷啟動後立即起播，`BaseReadAloudService.newReadAloud` 遇當前章尚未排版完成即返回，服務仍標記播放、TTS 未收到任何請求。改為在準備協程內等待章節排版（最多 30 秒，逾時明確暫停）。同一簽署 1.2.10 在 SceneVox 雲端連續 6 次整章＋暫停全過；215 項 JVM、46 項原生方法均有通過紀錄，`MultiSourceIntegrationTest` 兩項網路計數測試在 1.2.9 亦偶發失敗。
+
 ## 2026-11-25｜DEV-021｜阅读诊断与集中反馈
 
 下次使用者要求集中修复「阅读」时，从独立 Cloudflare D1 `reading-feedback` 的 `reports` 读取待处理问题。Dot 可以代为提交，Android 的「我的 → 上传使用日志」会给出可关联的回执。按完整报告 ID 和记载版本核对，修复验证后标记已解决。服务入口与读取命令见 [收件说明](server/feedback/README.md)。此 Worker 只处理反馈和手动上传的诊断，书源和订阅继续在本地解析。

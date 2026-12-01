@@ -20,7 +20,7 @@ static def releaseTime() {
 }
 
 def name = "multiread"
-def version = project.findProperty("readerVersionName") ?: "1.2.9"
+def version = project.findProperty("readerVersionName") ?: "1.2.10"
 // Fixed release number: source distributions also build without a .git directory.
 
 android {
@@ -50,7 +50,7 @@ android {
         applicationId "io.multiread.reader"
         minSdk 21
         targetSdk 36
-        versionCode = (project.findProperty("readerVersionCode") ?: "10209").toInteger()
+        versionCode = (project.findProperty("readerVersionCode") ?: "10210").toInteger()
         versionName version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         project.ext.set("archivesBaseName", name + "_" + version)

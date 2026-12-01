@@ -75,6 +75,9 @@ abstract class BaseReadAloudService : BaseService(),
     AudioManager.OnAudioFocusChangeListener {
 
     companion object {
+        private const val CHAPTER_WAIT_MS = 100L
+        private const val CHAPTER_WAIT_STEPS = 300
+
         @JvmStatic
         var isRun = false
             private set
@@ -259,13 +262,24 @@ abstract class BaseReadAloudService : BaseService(),
         speechPreparation?.cancel()
         speechPreparation = null
         playStop()
-        val chapter = ReadBook.curTextChapter?.takeIf { it.isCompleted } ?: return
-        val byPage = getPrefBoolean(PreferKey.readAloudByPage)
-        val fromEnd = toLast
-        val page = if (pageIndex in chapter.pages.indices) pageIndex else ReadBook.durPageIndex
         playWhenPrepared = play
         waitNewReadAloud = true
         speechPreparation = lifecycleScope.launch {
+            // Right after a cold start the chapter may still be laid out. Returning here used to
+            // leave the service marked as playing with nothing queued, so nothing was ever spoken.
+            val chapter = awaitCompletedChapter()
+            if (chapter == null) {
+                synchronized(this@BaseReadAloudService) {
+                    speechPreparation = null
+                    waitNewReadAloud = false
+                    AppLog.put("朗读等待章节排版超时")
+                    pauseReadAloud()
+                }
+                return@launch
+            }
+            val byPage = getPrefBoolean(PreferKey.readAloudByPage)
+            val fromEnd = toLast
+            val page = if (pageIndex in chapter.pages.indices) pageIndex else ReadBook.durPageIndex
             val start = try {
                 withContext(Default) { prepareSpeech(chapter, page, startPos, byPage, fromEnd) }
             } catch (cancelled: CancellationException) {
@@ -294,6 +308,14 @@ abstract class BaseReadAloudService : BaseService(),
                 if (playWhenPrepared) play() else pageChanged = true
             }
         }
+    }
+
+    private suspend fun awaitCompletedChapter(): TextChapter? {
+        repeat(CHAPTER_WAIT_STEPS) {
+            ReadBook.curTextChapter?.takeIf { it.isCompleted }?.let { return it }
+            delay(CHAPTER_WAIT_MS)
+        }
+        return ReadBook.curTextChapter?.takeIf { it.isCompleted }
     }
 
     private fun prepareSpeech(
