@@ -63,7 +63,24 @@ class MediaButtonReceiver : BroadcastReceiver() {
                             }
                         }
 
-                        else -> readAloud(context)
+                        KeyEvent.KEYCODE_MEDIA_STOP -> {
+                            ReadAloud.stop(context)
+                            AudioPlay.stop()
+                        }
+
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                            if (BaseReadAloudService.isPlay()) ReadAloud.pause(context)
+                            if (AudioPlayService.isRun && !AudioPlayService.pause) AudioPlay.pause(context)
+                        }
+
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> when {
+                            BaseReadAloudService.isRun -> if (!BaseReadAloudService.isPlay()) ReadAloud.resume(context)
+                            AudioPlayService.isRun -> if (AudioPlayService.pause) AudioPlay.resume(context)
+                            else -> readAloud(context)
+                        }
+
+                        KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> readAloud(context)
+                        else -> return false
                     }
                 }
             }

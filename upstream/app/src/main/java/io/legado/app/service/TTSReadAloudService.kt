@@ -220,9 +220,7 @@ class TTSReadAloudService : BaseReadAloudService(), TextToSpeech.OnInitListener 
     @Synchronized
     override fun resumeReadAloud() {
         super.resumeReadAloud()
-        if (preparingSpeech) return
-        if (textChapter === ReadBook.curTextChapter) play()
-        else ReadBook.readAloud()
+        if (!prepareCurrentChapterForResume()) play()
     }
 
     @Synchronized

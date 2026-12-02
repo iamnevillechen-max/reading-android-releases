@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.telephony.PhoneStateListener
@@ -54,6 +55,7 @@ import io.legado.app.utils.observeSharedPreferences
 import io.legado.app.utils.postEvent
 import io.legado.app.utils.toastOnUi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers.Default
 import kotlinx.coroutines.Dispatchers.Main
 import kotlinx.coroutines.Job
@@ -140,7 +142,7 @@ abstract class BaseReadAloudService : BaseService(),
         private set
     private var waitNewReadAloud = true
     @Volatile private var speechPreparation: Job? = null
-    protected val preparingSpeech: Boolean get() = speechPreparation != null
+    protected val preparingSpeech: Boolean get() = speechPreparation?.isActive == true
     private var playWhenPrepared = false
 
     private data class SpeechStart(
@@ -258,16 +260,17 @@ abstract class BaseReadAloudService : BaseService(),
         return START_NOT_STICKY
     }
 
-    private fun newReadAloud(play: Boolean, pageIndex: Int, startPos: Int) {
+    private fun newReadAloud(play: Boolean, pageIndex: Int, startPos: Int,
+                            deadline: Long = SystemClock.elapsedRealtime() + CHAPTER_WAIT_STEPS * CHAPTER_WAIT_MS) {
         speechPreparation?.cancel()
         speechPreparation = null
         playStop()
         playWhenPrepared = play
         waitNewReadAloud = true
-        speechPreparation = lifecycleScope.launch {
+        val preparation = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             // Right after a cold start the chapter may still be laid out. Returning here used to
             // leave the service marked as playing with nothing queued, so nothing was ever spoken.
-            val chapter = awaitCompletedChapter()
+            val chapter = awaitCompletedChapter(deadline)
             if (chapter == null) {
                 synchronized(this@BaseReadAloudService) {
                     speechPreparation = null
@@ -291,7 +294,11 @@ abstract class BaseReadAloudService : BaseService(),
             // Engine callbacks must never see a new paragraph list with the previous index.
             synchronized(this@BaseReadAloudService) {
                 speechPreparation = null
-                if (chapter !== ReadBook.curTextChapter) return@launch
+                if (chapter !== ReadBook.curTextChapter) {
+                    // A new book may finish loading while the old chapter is being prepared.
+                    newReadAloud(playWhenPrepared, ReadBook.durPageIndex, 0, deadline)
+                    return@launch
+                }
                 if (start == null) {
                     pauseReadAloud()
                     return@launch
@@ -308,14 +315,25 @@ abstract class BaseReadAloudService : BaseService(),
                 if (playWhenPrepared) play() else pageChanged = true
             }
         }
+        speechPreparation = preparation
+        preparation.start()
     }
 
-    private suspend fun awaitCompletedChapter(): TextChapter? {
-        repeat(CHAPTER_WAIT_STEPS) {
+    /** A paused service can outlive the book that supplied its old paragraphs. */
+    protected fun prepareCurrentChapterForResume(): Boolean {
+        if (preparingSpeech) return true
+        val current = ReadBook.curTextChapter
+        if (current != null && current === textChapter && contentList.isNotEmpty()) return false
+        newReadAloud(true, ReadBook.durPageIndex, 0)
+        return true
+    }
+
+    private suspend fun awaitCompletedChapter(deadline: Long): TextChapter? {
+        while (SystemClock.elapsedRealtime() < deadline) {
             ReadBook.curTextChapter?.takeIf { it.isCompleted }?.let { return it }
             delay(CHAPTER_WAIT_MS)
         }
-        return ReadBook.curTextChapter?.takeIf { it.isCompleted }
+        return null
     }
 
     private fun prepareSpeech(

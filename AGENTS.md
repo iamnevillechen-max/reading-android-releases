@@ -2,6 +2,10 @@
 
 后续开发优先使用 Codex 云端，Android 编译和模拟器回归使用项目的 GitHub Actions，以减轻电脑负担。云端检出所有者仓库的 `android-source` 分支，Android 工程在 `upstream/`。反馈服务可在仓库根目录用 Node.js 24 执行 `node --test server/feedback/worker.test.mjs`。云端单仓库生成构建归档可用 `git archive --format=tar.gz --output=Reader-build-input.tar.gz HEAD upstream server/shared/content-quality-v1.json`。发布签名仍由原发布渠道保管。[云端开发源码](https://github.com/iamnevillechen-max/reading-android-releases/tree/android-source)
 
+## 2026-12-02｜DEV-023｜1.2.11 媒體停止後換書起播修復
+
+雲端整章測試發現：媒體「停止」被當作播放／暫停切換，服務只暫停，換書重開後沒有新句送到語音引擎。媒體鍵現在分開處理播放、暫停、停止，暫停中的服務會先準備目前開啟的章節再朗讀。215 項 JVM 測試、由 1.2.10 覆蓋更新的三組 Android 測試，以及 SceneVox 私測包整章 55 段、暫停恢復與停止後換書均通過。記錄見 `docs/evidence/reader-1.2.11-summary.json`。
+
 ## 2026-12-01｜DEV-022｜1.2.10 聽書起播修復
 
 使用 SceneVox 雲端整章測試重現：冷啟動後立即起播，`BaseReadAloudService.newReadAloud` 遇當前章尚未排版完成即返回，服務仍標記播放、TTS 未收到任何請求。改為在準備協程內等待章節排版（最多 30 秒，逾時明確暫停）。同一簽署 1.2.10 在 SceneVox 雲端連續 6 次整章＋暫停全過；215 項 JVM、46 項原生方法均有通過紀錄，`MultiSourceIntegrationTest` 兩項網路計數測試在 1.2.9 亦偶發失敗。

@@ -1,0 +1,36 @@
+{
+  "date": "2026-12-02",
+  "version": "1.2.11",
+  "versionCode": 10211,
+  "sourceRevision": "a1409dda9d5e1913a6fcc5a5f557b75a40c9c95f",
+  "build": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/46835578374",
+  "apkSha256": "d8ce508509cefa98ac970707f69151f2eb2314177257d0b34a904e6a6d60079d",
+  "apkBytes": 30840714,
+  "sameSigningCertificate": true,
+  "jvm": {
+    "tests": 215,
+    "failures": 0,
+    "errors": 0
+  },
+  "android": {
+    "update": "1.2.10 to 1.2.11 in place, private data marker kept",
+    "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/46847715542",
+    "suites": [
+      "HttpReadAloudBufferTest",
+      "PromotedChapterSpeechTest",
+      "BookshelfOpeningRecoveryTest"
+    ],
+    "allPassed": true
+  },
+  "speechEngine": {
+    "engine": "SceneVox TTS private candidate",
+    "run": "https://github.com/iamnevillechen-max/smartvoice-android-releases/actions/runs/46843500022",
+    "fullChapterParagraphs": 55,
+    "paragraphsSpoken": 55,
+    "pauseAndResume": true,
+    "stopThenOpenAnotherBook": "first paragraph of the new book reached the speech engine"
+  },
+  "handset": {
+    "installationRequested": false
+  }
+}

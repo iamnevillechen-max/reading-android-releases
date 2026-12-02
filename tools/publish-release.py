@@ -73,7 +73,11 @@ def main():
         record=delivery['originalSourceRestore']; restore=ROOT/'dist'/record['file']
         if restore.stat().st_size!=record['bytes'] or sha(restore)!=record['sha256']: raise SystemExit('Original restore asset changed')
         private_restore=staging/'OriginalSources.readerpack'; shutil.copy2(restore,private_restore)
-    if version == '1.2.10':
+    if version == '1.2.11':
+        notes = ('修复用耳机或系统媒体按钮停止听书后，再打开另一本书朗读时没有声音的问题。\n'
+                 '媒体按钮的播放、暂停、停止现在各做各的事，不再互相切换。\n'
+                 '暂停后换书再继续，会从当前打开的书开始朗读。')
+    elif version == '1.2.10':
         notes = ('修复刚打开阅读页就开始听书时，偶尔显示正在朗读却没有声音的问题。\n'
                  '章节排版完成后会自动开始朗读；长时间未完成时会显示已暂停，不再假装在播放。')
     elif version == '1.2.9':
@@ -168,7 +172,7 @@ def main():
     data_note = ('使用者主动连接并迁移时，原始书源与订阅规则会上传至本人配置的 Cloudflare 服务。'
                  '云端搜索和阅读会发送所需关键词、书籍或文章地址及解析上下文；书架分组、阅读进度与历史继续保留在本机。'
                  if cloud_release else '不自动上传书库、来源、正文或日志。')
-    if version in ('1.2.9', '1.2.10'):
+    if version in ('1.2.9', '1.2.10', '1.2.11'):
         feedback_note = 'ChatGPT Dot 可以在[阅读项目反馈入口](https://reading-feedback.iamnevillechen.workers.dev/)提交问题。'
     body.write_text(notes + '\n\n应用识别与既有版本保持一致，安装更新会保留资料。' + feedback_note + data_note + '\n\n'
                     + f'对应源码版本：`{revision}`。完整 GPL 对应源码见附件，包含原 LICENSE 和作者声明。\n')
