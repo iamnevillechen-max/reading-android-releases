@@ -15,6 +15,7 @@ import io.legado.app.ui.book.read.page.ContentTextView
 import io.legado.app.ui.book.read.page.entities.TextChapter.Companion.emptyTextChapter
 import io.legado.app.ui.book.read.page.entities.column.TextColumn
 import io.legado.app.ui.book.read.page.provider.ChapterProvider
+import io.legado.app.utils.canvasrecorder.CanvasRecorderLocked
 import io.legado.app.utils.canvasrecorder.CanvasRecorderFactory
 import io.legado.app.utils.canvasrecorder.recordIfNeeded
 import io.legado.app.utils.dpToPx
@@ -52,7 +53,7 @@ data class TextPage(
     val chapterPosition: Int get() = textLines.first().chapterPosition
     val searchResult = hashSetOf<TextColumn>()
     var isMsgPage: Boolean = false
-    var canvasRecorder = CanvasRecorderFactory.create(true)
+    private val canvasRecorder = CanvasRecorderLocked(CanvasRecorderFactory.create())
     var doublePage = false
     var paddingTop = ChapterProvider.paddingTop
     var isCompleted = false
@@ -141,7 +142,7 @@ data class TextPage(
      * 计算文字位置,只用作单页面内容
      */
     @Suppress("DEPRECATION")
-    fun format(): TextPage {
+    fun format(): TextPage = canvasRecorder.withRecorderLock {
         if (textLines.isEmpty()) isMsgPage = true
         if (isMsgPage && ChapterProvider.viewWidth > 0) {
             textLines.clear()
@@ -184,7 +185,7 @@ data class TextPage(
             invalidate()
             isCompleted = true
         }
-        return this
+        this
     }
 
     /**
@@ -334,9 +335,10 @@ data class TextPage(
         }
     }
 
-    fun render(view: ContentTextView): Boolean {
-        if (!isCompleted) return false
-        return canvasRecorder.recordIfNeeded(view.width, renderHeight) {
+    fun render(view: ContentTextView): Boolean = canvasRecorder.withRecorderLock {
+        val width = view.width
+        if (!isCompleted || width <= 0 || renderHeight <= 0) return@withRecorderLock false
+        canvasRecorder.recordIfNeeded(width, renderHeight) {
             drawPage(view, this)
         }
     }
@@ -345,14 +347,14 @@ data class TextPage(
         canvasRecorder.invalidate()
     }
 
-    fun invalidateAll() {
+    fun invalidateAll() = canvasRecorder.withRecorderLock {
         for (i in lines.indices) {
             lines[i].invalidateSelf()
         }
         invalidate()
     }
 
-    fun recycleRecorders() {
+    fun recycleRecorders() = canvasRecorder.withRecorderLock {
         canvasRecorder.recycle()
         for (i in lines.indices) {
             lines[i].recycleRecorder()

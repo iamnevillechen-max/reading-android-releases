@@ -2,7 +2,7 @@
 """Package the tested development APK and complete GPL corresponding source, excluding caches/secrets."""
 from pathlib import Path
 import argparse, hashlib, json, re, shutil, subprocess, zipfile
-from source_package_policy import iter_source_files, public_source_bytes, publishable
+from source_package_policy import iter_source_files, public_source_bytes, publishable, release_notes_file
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--preserve-apk', action='store_true', help='Refresh corresponding source/evidence while retaining the exact tested APK')
@@ -19,6 +19,7 @@ assert metadata['applicationId'] == 'io.multiread.reader.debug'
 assert len(metadata['elements']) == 1
 element = metadata['elements'][0]
 release = re.match(r'\d+\.\d+\.\d+', element['versionName']).group()
+notes_path = release_notes_file(project, release)
 apk = apk_dir / element['outputFile']
 if not apk.is_file():
     raise SystemExit('Build the APK first with tools/build.sh')
@@ -35,6 +36,8 @@ else:
     shutil.copy2(apk, apk_output)
 names = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--cached', '--others', '--exclude-standard', '-z']).decode().split('\0')
 source_files = {repo / name for name in names if name and (repo / name).is_file()}
+if notes_path is not None:
+    source_files.add(notes_path)
 source_files.update(p for folder in ['tools', 'docs/source', 'server']
                     for p in iter_source_files(project / folder, project))
 source_files.update(p for p in [project / 'README.md', project / 'AGENTS.md'] if p.is_file())

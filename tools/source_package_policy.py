@@ -16,6 +16,22 @@ PRIVATE_NAMES = frozenset({'tokens.json', 'token.json', 'credentials.json', 'cre
     'secrets.toml', 'secrets.yaml', 'secrets.yml', '.ds_store'})
 
 
+def release_notes_file(project: Path, version: str) -> Path | None:
+    """Older releases keep the notes originally embedded in their publisher."""
+    if tuple(map(int, version.split('.'))) < (1, 2, 12):
+        return None
+    path = project / 'docs' / 'releases' / f'{version}.md'
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit(f'Missing regular release notes file: {path}')
+    try:
+        notes = path.read_text(encoding='utf-8')
+    except UnicodeDecodeError as error:
+        raise SystemExit(f'Release notes must use UTF-8: {path}') from error
+    if not notes.strip():
+        raise SystemExit(f'Empty release notes: {path}')
+    return path
+
+
 def excluded_name(name: str) -> bool:
     lower = name.lower()
     return (name in EXCLUDED_DIRECTORIES or lower in PRIVATE_NAMES

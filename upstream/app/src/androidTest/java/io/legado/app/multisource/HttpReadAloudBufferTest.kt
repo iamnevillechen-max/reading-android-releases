@@ -23,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import fi.iki.elonen.NanoHTTPD
+import io.legado.app.constant.AppPattern
 import io.legado.app.constant.EventBus
 import io.legado.app.constant.IntentAction
 import io.legado.app.constant.PreferKey
@@ -57,6 +58,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -447,6 +449,145 @@ class HttpReadAloudBufferTest {
             }
             finishReader(reader)
             guard.restore()
+        }
+    }
+
+    @Test(timeout = 75_000)
+    fun lockedPreviousSkipsLeadingSeparatorsWithoutStoppingSpeech() {
+        withParagraphControlFixture("……\n＊＊＊\n第一句从这里开始。\n下一句继续朗读。\n我们听到了结尾。") { requested, allowAudio, power ->
+            val firstSpoken = onMain {
+                val layout = requireNotNull(ReadBook.curTextChapter)
+                val paragraphs = layout.getParagraphs(false)
+                val index = paragraphs.indexOfFirst { it.text.contains("第一句") }
+                check(index > 0 && paragraphs.take(index).all { AppPattern.notReadAloudRegex.matches(it.text) })
+                val position = paragraphs[index].chapterPosition
+                val page = requireNotNull(layout.getPageByReadPos(position + 1))
+                ReadAloud.upReadAloudClass()
+                ReadAloud.play(context, pageIndex = page.index, startPos = position - page.chapterPosition)
+                position
+            }
+            assertTrue("First spoken paragraph queued", requested.poll(10, TimeUnit.SECONDS)?.contains("第一句") == true)
+            shell("input keyevent KEYCODE_SLEEP")
+            awaitStage("screen asleep") { !power.isInteractive }
+            onMain {
+                ReadAloud.prevParagraph(context)
+                ReadAloud.setTimer(context, 13)
+            }
+            awaitStage("service handled the next command") { BaseReadAloudService.timeMinute == 13 }
+            allowAudio.countDown()
+            awaitStage("same chapter advancing while locked") {
+                !power.isInteractive && BaseReadAloudService.isPlay() &&
+                    ReadBook.durChapterIndex == 0 && ReadBook.durChapterPos > firstSpoken
+            }
+        }
+    }
+
+    @Test(timeout = 75_000)
+    fun mediaControlsNavigateAcrossPagesFromMidParagraph() {
+        val content = (1..75).joinToString("\n") { "第${it}段旅人走到河岸，记下了第${it}座桥的位置。" }
+        withParagraphControlFixture(content) { requested, _, _ ->
+            val layout = onMain { requireNotNull(ReadBook.curTextChapter) }
+            val paragraphs = layout.getParagraphs(false)
+            val (previous, current) = paragraphs.zipWithNext().first { (a, b) ->
+                a.text.contains("旅人") && b.text.contains("旅人") &&
+                    layout.getPageIndexByCharIndex(a.chapterPosition) < layout.getPageIndexByCharIndex(b.chapterPosition)
+            }
+            val offset = current.text.indexOf("记下")
+            check(offset > 0)
+            val position = current.chapterPosition + offset
+            val page = requireNotNull(layout.getPageByReadPos(position))
+            onMain {
+                ReadAloud.upReadAloudClass()
+                ReadAloud.play(context, pageIndex = page.index, startPos = position - page.chapterPosition)
+            }
+            fun assertRequested(expected: String) {
+                assertEquals(expected.trim(), requested.poll(10, TimeUnit.SECONDS)?.trim())
+            }
+            assertRequested(current.text.substring(offset))
+            onMain { ReadAloud.prevParagraph(context) }
+            assertRequested(previous.text)
+            assertEquals(previous.chapterPosition + 1, onMain { ReadBook.durChapterPos })
+            onMain { ReadAloud.nextParagraph(context) }
+            assertRequested(current.text)
+            assertEquals(current.chapterPosition + 1, onMain { ReadBook.durChapterPos })
+            assertTrue(BaseReadAloudService.isPlay())
+        }
+    }
+
+    private fun withParagraphControlFixture(
+        content: String,
+        verify: (LinkedBlockingQueue<String>, CountDownLatch, PowerManager) -> Unit
+    ) {
+        check(Build.HARDWARE in setOf("ranchu", "goldfish") && ReadBook.book == null &&
+            appDb.bookDao.allBookCount == 0 && appDb.bookSourceDao.allCount() == 0 &&
+            !BaseReadAloudService.isRun)
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val requested = LinkedBlockingQueue<String>()
+        val allowAudio = CountDownLatch(1)
+        val wav = wave()
+        val server = object : NanoHTTPD("127.0.0.1", 0) {
+            override fun serve(session: IHTTPSession): Response {
+                if (session.uri != "/speak") {
+                    return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Owned fixture")
+                }
+                requested.add(session.parameters["q"]?.firstOrNull().orEmpty())
+                allowAudio.await(30, TimeUnit.SECONDS)
+                return newFixedLengthResponse(Response.Status.OK, "audio/wav", wav.inputStream(), wav.size.toLong())
+            }
+        }.also { it.start(1_000, false) }
+        val base = "http://127.0.0.1:${server.listeningPort}"
+        val source = BookSource(bookSourceUrl = base, bookSourceName = "Owned paragraph controls")
+        val engine = HttpTTS(name = "Owned paragraph audio", url = "$base/speak?q={{java.encodeURI(speakText)}}",
+            contentType = "audio/wav")
+        val book = Book(bookUrl = "$base/book", tocUrl = "$base/toc", origin = base,
+            originName = source.bookSourceName, name = "耳机上一段测试", author = "测试", totalChapterNum = 1,
+            canUpdate = false).apply { setTtsEngine(engine.id.toString()) }
+        val chapter = BookChapter(url = "$base/chapter", bookUrl = book.bookUrl, index = 0, title = "——")
+        val guard = LoopbackSourcePackGuard(context)
+        val prefs = context.defaultSharedPreferences
+        val keys = listOf(PreferKey.streamReadAloudAudio, PreferKey.readAloudByPage)
+        val oldPrefs = prefs.all.filterKeys { it in keys }
+        val enabled = MultiSourceManager.enabled
+        var reader: ReadBookActivity? = null
+        try {
+            guard.mark()
+            grantNotifications()
+            LocalConfig.readHelpVersionIsLast
+            MultiSourceManager.enabled = false
+            prefs.edit().apply { keys.forEach { putBoolean(it, false) } }.commit()
+            appDb.httpTTSDao.insert(engine)
+            appDb.bookSourceDao.insert(source)
+            appDb.bookDao.insert(book)
+            appDb.bookChapterDao.insert(chapter)
+            BookHelp.saveText(book, chapter, content)
+            reader = launchReader(book)
+            awaitStage("chapter layout") { ReadBook.curTextChapter?.isCompleted == true }
+            dismissOptionalBatteryPrompt()
+            verify(requested, allowAudio, power)
+        } finally {
+            allowAudio.countDown()
+            if (!power.isInteractive) wakeDevice()
+            context.stopService(Intent(context, HttpReadAloudService::class.java))
+            finishReader(reader)
+            awaitStage("reader stopped") { !BaseReadAloudService.isRun && ReadBook.callBack == null }
+            ReadBook.executor.submit { }.get(5, TimeUnit.SECONDS)
+            BookHelp.delContent(book, chapter)
+            appDb.bookDao.delete(book)
+            appDb.bookSourceDao.delete(source)
+            appDb.httpTTSDao.delete(engine)
+            appDb.readRecordDao.deleteByName(book.name)
+            ReadBook.clearTextChapter()
+            ReadBook.book = null
+            ReadBook.bookSource = null
+            MultiSourceManager.enabled = enabled
+            prefs.edit().apply {
+                keys.forEach { key ->
+                    val old = oldPrefs[key] as? Boolean
+                    if (old == null) remove(key) else putBoolean(key, old)
+                }
+            }.commit()
+            guard.restore()
+            server.stop()
         }
     }
 

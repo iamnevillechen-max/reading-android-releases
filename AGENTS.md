@@ -1,5 +1,11 @@
 # 阅读开发
 
+## 1.2.12 听书与翻页闪退修复
+
+1.2.11 在锁屏时回退到章首分隔符会越界，开启优化绘制时回收与绘制同一页也可能引发空指针。1.2.12 通过两项旧版故障对照，另验证跨页切段的实际语音内容与进度。Android 15 模拟器覆盖升级通过，215 项单元测试、27 项安卓测试和 43 项工具与服务测试通过。小米实机的原始异常仍缺少日志。 [验证记录](docs/evidence/reader-1.2.12-summary.json)
+
+从本版开始，更新说明写在 `docs/releases/<版本号>.md`，发布工具会核对归档与应用内说明。
+
 后续开发优先使用 Codex 云端，Android 编译和模拟器回归使用项目的 GitHub Actions，以减轻电脑负担。云端检出所有者仓库的 `android-source` 分支，Android 工程在 `upstream/`。反馈服务可在仓库根目录用 Node.js 24 执行 `node --test server/feedback/worker.test.mjs`。云端单仓库生成构建归档可用 `git archive --format=tar.gz --output=Reader-build-input.tar.gz HEAD upstream server/shared/content-quality-v1.json`。发布签名仍由原发布渠道保管。[云端开发源码](https://github.com/iamnevillechen-max/reading-android-releases/tree/android-source)
 
 ## 2026-12-02｜DEV-023｜1.2.11 媒體停止後換書起播修復

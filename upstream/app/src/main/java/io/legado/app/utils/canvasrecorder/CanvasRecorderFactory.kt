@@ -10,17 +10,12 @@ object CanvasRecorderFactory {
     val isSupport = atLeastApi24
 
     // issue 3868
-    fun create(locked: Boolean = false): CanvasRecorder {
-        val impl = when {
+    fun create(): CanvasRecorder {
+        return when {
             !AppConfig.optimizeRender -> CanvasRecorderImpl()
             atLeastApi29 -> CanvasRecorderApi29Impl()
             atLeastApi24 -> CanvasRecorderApi23Impl()
             else -> CanvasRecorderImpl()
-        }
-        return if (locked) {
-            CanvasRecorderLocked(impl)
-        } else {
-            impl
         }
     }
 

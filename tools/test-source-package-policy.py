@@ -5,10 +5,26 @@ import json
 import tempfile
 import unittest
 
-from source_package_policy import iter_source_files, public_source_bytes, publishable
+from source_package_policy import iter_source_files, public_source_bytes, publishable, release_notes_file
 
 
 class SourcePackagePolicyTest(unittest.TestCase):
+    def test_releases_require_their_own_nonempty_notes_from_1_2_12(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            project = Path(temporary)
+            self.assertIsNone(release_notes_file(project, '1.2.11'))
+            for version in ('1.2.12', '1.10.0', '2.0.0'):
+                with self.subTest(version=version):
+                    path = project / 'docs' / 'releases' / f'{version}.md'
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with self.assertRaisesRegex(SystemExit, 'Missing regular release notes'):
+                        release_notes_file(project, version)
+                    path.write_text(' \n', encoding='utf-8')
+                    with self.assertRaisesRegex(SystemExit, 'Empty release notes'):
+                        release_notes_file(project, version)
+                    path.write_text('本版改动。\n', encoding='utf-8')
+                    self.assertEqual(release_notes_file(project, version), path)
+
     def test_runtime_credentials_and_private_databases_are_excluded(self):
         for path in ['server/worker/node_modules/cheerio/index.js', 'server/worker/.wrangler/state/db.sqlite',
                      'server/worker/.env', 'server/worker/.env.production', 'server/worker/.dev.vars.local',

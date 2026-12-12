@@ -2,7 +2,7 @@
 """Publish only verified 阅读 APK/corresponding source through the owner's existing gh login."""
 from pathlib import Path
 import argparse, hashlib, json, os, re, shutil, subprocess, zipfile
-from source_package_policy import publishable
+from source_package_policy import publishable, release_notes_file
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'iamnevillechen-max/reading-android-releases'
@@ -29,6 +29,7 @@ def main():
     delivery = json.loads((ROOT / 'dist/交付檔案核對.json').read_text())
     version = delivery['versionName']
     if not re.fullmatch(r'\d+\.\d+\.\d+', version): raise SystemExit('Publish a final numeric version, never a bootstrap')
+    notes_path = release_notes_file(ROOT, version)
     cloud_release = version in ('1.2.0', '1.2.1', '1.2.2', '1.2.3')
     if delivery['sourceWorkingTreeDirty']: raise SystemExit('Commit the tested source first')
     revision = run(['git', '-C', str(ROOT / 'upstream'), 'rev-parse', 'HEAD']).stdout.strip()
@@ -42,6 +43,13 @@ def main():
         if archive.testzip() is not None: raise SystemExit('Source archive unreadable')
         for name in archive.namelist():
             if not publishable(name): raise SystemExit('Private/runtime file in source archive')
+        if notes_path is not None:
+            name = 'multiread/' + notes_path.relative_to(ROOT).as_posix()
+            if name not in archive.namelist():
+                raise SystemExit(f'Packaged source is missing {name}')
+            notes_bytes = archive.read(name)
+            if notes_bytes != notes_path.read_bytes():
+                raise SystemExit('Release notes changed since packaging. Refresh the source package first.')
         if cloud_release:
             for required in ['multiread/server/LICENSE', 'multiread/server/worker/src/index.ts',
                              'multiread/server/worker/src/engine.ts', 'multiread/server/worker/package-lock.json']:
@@ -73,7 +81,9 @@ def main():
         record=delivery['originalSourceRestore']; restore=ROOT/'dist'/record['file']
         if restore.stat().st_size!=record['bytes'] or sha(restore)!=record['sha256']: raise SystemExit('Original restore asset changed')
         private_restore=staging/'OriginalSources.readerpack'; shutil.copy2(restore,private_restore)
-    if version == '1.2.11':
+    if notes_path is not None:
+        notes = notes_bytes.decode('utf-8').strip()
+    elif version == '1.2.11':
         notes = ('修复用耳机或系统媒体按钮停止听书后，再打开另一本书朗读时没有声音的问题。\n'
                  '媒体按钮的播放、暂停、停止现在各做各的事，不再互相切换。\n'
                  '暂停后换书再继续，会从当前打开的书开始朗读。')
@@ -172,7 +182,10 @@ def main():
     data_note = ('使用者主动连接并迁移时，原始书源与订阅规则会上传至本人配置的 Cloudflare 服务。'
                  '云端搜索和阅读会发送所需关键词、书籍或文章地址及解析上下文；书架分组、阅读进度与历史继续保留在本机。'
                  if cloud_release else '不自动上传书库、来源、正文或日志。')
-    if version in ('1.2.9', '1.2.10', '1.2.11'):
+    if notes_path is not None:
+        feedback_note = ('遇到问题时，在「我的 → 上传使用日志」可取得回执。'
+                         'ChatGPT Dot 可以附上回执在[阅读项目反馈入口](https://reading-feedback.iamnevillechen.workers.dev/)提交问题。')
+    elif version in ('1.2.9', '1.2.10', '1.2.11'):
         feedback_note = 'ChatGPT Dot 可以在[阅读项目反馈入口](https://reading-feedback.iamnevillechen.workers.dev/)提交问题。'
     body.write_text(notes + '\n\n应用识别与既有版本保持一致，安装更新会保留资料。' + feedback_note + data_note + '\n\n'
                     + f'对应源码版本：`{revision}`。完整 GPL 对应源码见附件，包含原 LICENSE 和作者声明。\n')

@@ -429,63 +429,52 @@ abstract class BaseReadAloudService : BaseService(),
         }
     }
 
+    @Synchronized
     private fun prevP() {
-        if (waitNewReadAloud) {
-            return
+        if (waitNewReadAloud || contentList.isEmpty()) return
+        val previous = (minOf(nowSpeak, contentList.size) - 1 downTo 0).firstOrNull {
+            !contentList[it].matches(AppPattern.notReadAloudRegex)
         }
-        if (nowSpeak > 0) {
-            playStop()
-            do {
-                nowSpeak--
-                readAloudNumber -= contentList[nowSpeak].length + 1 + paragraphStartPos
-                paragraphStartPos = 0
-            } while (contentList[nowSpeak].matches(AppPattern.notReadAloudRegex))
-            textChapter?.let {
-                if (readAloudByPage) {
-                    val paragraphs = it.getParagraphs(true)
-                    if (!paragraphs[nowSpeak].isParagraphEnd) readAloudNumber++
-                }
-                if (readAloudNumber < it.getReadLength(pageIndex)) {
-                    pageIndex--
-                    ReadBook.moveToPrevPage()
+        if (previous == null) {
+            if (ReadBook.durChapterIndex > 0) {
+                toLast = true
+                waitNewReadAloud = true
+                if (!ReadBook.moveToPrevChapter(true)) {
+                    toLast = false
+                    waitNewReadAloud = false
                 }
             }
-            upTtsProgress(readAloudNumber + 1)
-            play()
-        } else {
-            toLast = true
-            waitNewReadAloud = true
-            ReadBook.moveToPrevChapter(true)
+            return
         }
+
+        playParagraph(previous)
     }
 
+    @Synchronized
     private fun nextP() {
-        if (waitNewReadAloud) {
-            return
-        }
-        if (nowSpeak < contentList.size - 1) {
-            playStop()
-            readAloudNumber += contentList[nowSpeak].length.plus(1) - paragraphStartPos
-            paragraphStartPos = 0
-            nowSpeak++
-            textChapter?.let {
-                if (readAloudByPage) {
-                    val paragraphs = it.getParagraphs(true)
-                    if (!paragraphs[nowSpeak].isParagraphEnd) readAloudNumber--
-                }
-                if (pageIndex + 1 < it.pageSize
-                    && readAloudNumber >= it.getReadLength(pageIndex + 1)
-                ) {
-                    pageIndex++
-                    ReadBook.moveToNextPage()
-                }
-            }
-            upTtsProgress(readAloudNumber + 1)
-            play()
+        if (waitNewReadAloud || contentList.isEmpty()) return
+        if (nowSpeak < contentList.lastIndex) {
+            playParagraph(nowSpeak + 1)
         } else {
             waitNewReadAloud = true
             nextChapter()
         }
+    }
+
+    /** Use the layout's real offsets, including when a paragraph spans two pages. */
+    private fun playParagraph(index: Int) {
+        val chapter = textChapter ?: return
+        if (chapter !== ReadBook.curTextChapter) return
+        val paragraph = chapter.getParagraphs(readAloudByPage).getOrNull(index) ?: return
+        val position = paragraph.chapterPosition
+        val page = chapter.getPageByReadPos(position) ?: return
+        playStop()
+        nowSpeak = index
+        paragraphStartPos = 0
+        readAloudNumber = position
+        pageIndex = page.index
+        upTtsProgress(position + 1)
+        play()
     }
 
     private fun setTimer(minute: Int) {

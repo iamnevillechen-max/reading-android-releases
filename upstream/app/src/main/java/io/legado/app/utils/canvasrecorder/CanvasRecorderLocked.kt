@@ -2,63 +2,41 @@ package io.legado.app.utils.canvasrecorder
 
 import android.graphics.Canvas
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
-class CanvasRecorderLocked(private val delegate: CanvasRecorder) :
-    CanvasRecorder by delegate {
+class CanvasRecorderLocked(private val delegate: CanvasRecorder) : CanvasRecorder by delegate {
 
-    var lock: ReentrantLock? = ReentrantLock()
+    // Recording spans begin/end calls. Recycling releases the graphics resources,
+    // but a queued drawing thread must always acquire and release this same lock.
+    private val lock = ReentrantLock()
 
-    private fun initLock() {
-        if (lock == null) {
-            synchronized(this) {
-                if (lock == null) {
-                    lock = ReentrantLock()
-                }
-            }
-        }
-    }
+    fun <T> withRecorderLock(action: () -> T): T = lock.withLock(action)
 
     override fun beginRecording(width: Int, height: Int): Canvas {
-        initLock()
-        lock!!.lock()
-        return delegate.beginRecording(width, height)
+        lock.lock()
+        try {
+            return delegate.beginRecording(width, height)
+        } catch (error: Throwable) {
+            lock.unlock()
+            throw error
+        }
     }
 
     override fun endRecording() {
-        delegate.endRecording()
-        lock!!.unlock()
-    }
-
-    override fun draw(canvas: Canvas) {
-        if (lock == null) {
-            return
-        }
-        lock!!.lock()
         try {
-            delegate.draw(canvas)
+            delegate.endRecording()
         } finally {
-            lock!!.unlock()
+            lock.unlock()
         }
     }
 
-    override fun isLocked(): Boolean {
-        if (lock == null) {
-            return false
-        }
-        return lock!!.isLocked
-    }
+    override fun draw(canvas: Canvas) = lock.withLock { delegate.draw(canvas) }
 
-    override fun recycle() {
-        if (lock == null) {
-            return
-        }
-        lock!!.lock()
-        try {
-            delegate.recycle()
-        } finally {
-            lock!!.unlock()
-        }
-        lock = null
-    }
+    override fun invalidate() = lock.withLock { delegate.invalidate() }
 
+    override fun isLocked(): Boolean = lock.isLocked
+
+    override fun needRecord(): Boolean = lock.withLock { delegate.needRecord() }
+
+    override fun recycle() = lock.withLock { delegate.recycle() }
 }
