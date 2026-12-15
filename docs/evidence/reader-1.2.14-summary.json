@@ -1,0 +1,226 @@
+{
+  "date": "2026-12-15",
+  "version": "1.2.14",
+  "versionCode": 10214,
+  "sourceRevision": "a84e8b43aa39c944c1bde30d13abb47bb63b1f66",
+  "productionRevision": "a84e8b43aa39c944c1bde30d13abb47bb63b1f66",
+  "build": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49461558704",
+  "apkSha256": "3348be2abdf9d70940584279fc18ee47577cd07740a0e191efbea7e0d69badcf",
+  "apkBytes": 30898058,
+  "sameSigningCertificate": true,
+  "jvm": {
+    "tests": 216,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 36
+  },
+  "android": {
+    "upgradeFrom": "1.2.13",
+    "privateDataMarkerRetained": true,
+    "device": "Android 15, GitHub-hosted x86_64 emulator",
+    "passed": 99,
+    "groups": {
+      "audit": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462259507",
+        "status": "success",
+        "passedTests": 10,
+        "passedSuites": 2,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "multisource.SourceAuditTest",
+          "multisource.SourceAuditNetworkTest"
+        ]
+      },
+      "speech": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462266587",
+        "status": "success",
+        "passedTests": 9,
+        "passedSuites": 2,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "multisource.HttpReadAloudBufferTest",
+          "multisource.PromotedChapterSpeechTest"
+        ]
+      },
+      "render": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462272385",
+        "status": "success",
+        "passedTests": 6,
+        "passedSuites": 5,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "multisource.ReaderRenderLifecycleTest",
+          "aggregation.AggregationScaleTest#categoryStripRecyclesTwentyThousandLabelsAndKeepsKeyboardAndAccessibleSelection",
+          "aggregation.AggregationScaleTest#categoryStripKeepsAdapterSnapshotsConsistentWhileFlingingAndEditing",
+          "aggregation.AggregationScaleTest#twentyThousandSourceCatalogueUsesBoundedRoundsAndReusesVerifiedSnapshot",
+          "aggregation.AggregationScaleTest#rssProjectionKeeps443FeedCategoriesWithoutMaterializingParsingLibraries"
+        ]
+      },
+      "ui": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462278529",
+        "status": "success",
+        "passedTests": 7,
+        "passedSuites": 4,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "accessibility.ContentRowAccessibilityTest",
+          "accessibility.BookshelfCoverAccessibilityTest",
+          "help.ReaderDiagnosticsTest#retryReusesThePersistedRedactedCrashReport",
+          "update.reader.ReaderUpdateDownloadUiTest"
+        ]
+      },
+      "books": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462285832",
+        "status": "success",
+        "passedTests": 9,
+        "passedSuites": 4,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "multisource.BookshelfOpeningRecoveryTest",
+          "aggregation.RssDynamicCategoryCatalogueTest",
+          "aggregation.AggregationSourceRoutingTest#mainDiscoveryHasScrollableCategoriesAndChangesBothSourcesInline",
+          "aggregation.AggregationSourceRoutingTest#mainSubscriptionsFilterByRealCategoriesInlineAndKeepModeProgressAndReadHistory"
+        ]
+      },
+      "prefetch": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462292510",
+        "status": "success",
+        "passedTests": 10,
+        "passedSuites": 3,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "multisource.ChapterPrefetchFailureTest",
+          "multisource.MultiSourceLifecycleTest",
+          "multisource.MultiSourcePositionRestoreTest"
+        ]
+      },
+      "pressure": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462298233",
+        "status": "success",
+        "passedTests": 2,
+        "passedSuites": 2,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "releaseHeap": {
+          "growthKiB": 6492,
+          "firstRound": 128
+        },
+        "cases": [
+          "aggregation.DiscoveryMenuPressureTest",
+          "aggregation.LocalSourceCatalogueScaleTest"
+        ]
+      },
+      "cleanup": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462304492",
+        "status": "success",
+        "passedTests": 8,
+        "passedSuites": 3,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "multisource.BookSourceCleanupTest",
+          "multisource.BookSourceAutoRemovalTest",
+          "storage.SourceBackupTest"
+        ]
+      },
+      "catalogue": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462310640",
+        "status": "success",
+        "passedTests": 13,
+        "passedSuites": 4,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "aggregation.AutomaticDiscoveryCatalogueTest",
+          "aggregation.LocalAggregationRevisionIntegrationTest",
+          "aggregation.ExploreRouteConfigurationTest",
+          "aggregation.DiscoveryLoadingTest"
+        ]
+      },
+      "index": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49462316412",
+        "status": "success",
+        "passedTests": 25,
+        "passedSuites": 3,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        },
+        "cases": [
+          "multisource.SourceRuleIndexTest",
+          "multisource.MultiSourceConfigurationTest",
+          "multisource.MultiSourceIntegrationTest"
+        ]
+      }
+    }
+  },
+  "handset": {
+    "installationRequested": false,
+    "userCrashTraceAvailable": false
+  },
+  "maintenance": {
+    "tests": 43,
+    "includes": [
+      "worker",
+      "package policy",
+      "device data audit tools",
+      "source inventory",
+      "restoration status",
+      "restoration verification"
+    ]
+  },
+  "fixtures": {
+    "discoveryMenuPressureSources": 30000,
+    "completeCatalogueSources": 21149,
+    "backup": {
+      "syntheticBookRules": 20706,
+      "syntheticRssRules": 443
+    },
+    "cleanupMixedPages": 662,
+    "sourceAudit": {
+      "syntheticBookSources": 30000,
+      "firstWindow": 64,
+      "afterReopen": 128,
+      "powerAndNetworkCombinations": 64,
+      "clock": "virtual, including the 24h interval and restart cycle",
+      "network": "injected results and an isolated loopback HTTP server",
+      "scheduler": "registration and cancellation on emulator, no physical charging-cycle test"
+    },
+    "privateSourceDataUploaded": false
+  }
+}

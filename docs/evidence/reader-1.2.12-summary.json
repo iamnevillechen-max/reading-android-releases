@@ -1,0 +1,137 @@
+{
+  "date": "2026-12-12",
+  "version": "1.2.12",
+  "versionCode": 10212,
+  "sourceRevision": "3148f9fcf717b8f20c6b9b304998b550fbe019ab",
+  "productionRevision": "c2b7e61291427d3fb3c1927dfeeab113f865d41b",
+  "build": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48927229563",
+  "apkSha256": "fab5db0a49937551e5985e7399c681a3517a14a4d6c6fbdfcb3f5c9ca085afa8",
+  "apkBytes": 30840714,
+  "sameSigningCertificate": true,
+  "jvm": {
+    "tests": 215,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "suites": 36
+  },
+  "android": {
+    "upgradeFrom": "1.2.11",
+    "privateDataMarkerRetained": true,
+    "device": "Android 15, GitHub-hosted x86_64 emulator",
+    "passed": 27,
+    "groups": {
+      "speech": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48927854108",
+        "status": "success",
+        "passedTests": 8,
+        "passedSuites": 2,
+        "baseline": {
+          "checked": true,
+          "observedErrors": [
+            "java.lang.IndexOutOfBoundsException: Index -1 out of bounds for length 6"
+          ],
+          "previousCrash": [
+            "BaseReadAloudService.prevP(BaseReadAloudService.kt:440)",
+            "BaseReadAloudService.prevP(BaseReadAloudService.kt:440)"
+          ]
+        }
+      },
+      "render": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48927857504",
+        "status": "success",
+        "passedTests": 4,
+        "passedSuites": 3,
+        "baseline": {
+          "checked": true,
+          "observedErrors": [
+            "java.lang.NullPointerException"
+          ],
+          "previousCrash": [
+            "CanvasRecorderLocked.draw(CanvasRecorderLocked.kt:40)",
+            "CanvasRecorderLocked.draw(CanvasRecorderLocked.kt:40)"
+          ]
+        }
+      },
+      "ui": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48931836176",
+        "status": "success",
+        "passedTests": 7,
+        "passedSuites": 4,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        }
+      },
+      "books": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48927864795",
+        "status": "success",
+        "passedTests": 7,
+        "passedSuites": 2,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        }
+      },
+      "navigation": {
+        "run": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48927948471",
+        "status": "success",
+        "passedTests": 1,
+        "passedSuites": 1,
+        "baseline": {
+          "checked": false,
+          "observedErrors": [],
+          "previousCrash": []
+        }
+      }
+    },
+    "testOnlyBuild": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48927585507",
+    "uiSetup": "Initial run 48927860956 stopped before the download test because its emulator lacked notification permission. The isolated emulator now grants it for that test."
+  },
+  "maintenance": {
+    "tests": 43,
+    "includes": [
+      "worker",
+      "package policy",
+      "device data audit tools",
+      "source inventory",
+      "restoration status",
+      "restoration verification"
+    ]
+  },
+  "handset": {
+    "installationRequested": false,
+    "userCrashTraceAvailable": false
+  },
+  "publication": {
+    "release": "https://github.com/iamnevillechen-max/reading-android-releases/releases/tag/v1.2.12",
+    "latestVersion": "1.2.12",
+    "stableUpdateManifestVerified": true,
+    "serverAssetsChecked": 4,
+    "publicDownloads": [
+      {
+        "file": "Reader.apk",
+        "bytes": 30840714,
+        "sha256": "fab5db0a49937551e5985e7399c681a3517a14a4d6c6fbdfcb3f5c9ca085afa8"
+      },
+      {
+        "file": "Reader-1.2.12-source.zip",
+        "bytes": 9814448,
+        "sha256": "abf42aa938c21d82934dd6332c972994aae3baba5d1a7b55b52333dd495f7138"
+      },
+      {
+        "file": "VerifiedBookSources.json",
+        "bytes": 34895,
+        "sha256": "f2abd814950973cc87a9ee7b0a1c5101252635fa6089f9b6eb88454479a50ee1"
+      },
+      {
+        "file": "update.json",
+        "bytes": 814,
+        "sha256": "6122845a27ed147f1f11436f9a44ea82a5912863f79fb880c5751502b2a0e6df"
+      }
+    ],
+    "verificationRun": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48932130020"
+  }
+}
