@@ -36,6 +36,11 @@ object BookSourceAutoRemoval {
         "cache-control", "pragma", "connection", "keep-alive", "referer", "cookiejar", "host")
     private val restricted = Regex("login|sign.?in|captcha|paywall|验证码|驗證碼|登录|登入|付费|付費", RegexOption.IGNORE_CASE)
 
+    private val challenge = Regex("access denied|forbidden|unauthori[sz]ed|cloudflare|challenge-platform|robot check|subscription required|访问受限|訪問受限|人机验证|人機驗證|安全验证|安全驗證|订阅后|訂閱後|请充值|請充值", RegexOption.IGNORE_CASE)
+
+    internal fun accessRestricted(text: String): Boolean =
+        restricted.containsMatchIn(text) || challenge.containsMatchIn(text)
+
     internal class Gone internal constructor(
         val sourceId: String, val sourceJson: String, val chapterUrl: HttpUrl,
         val entryUrl: HttpUrl, val book: Book, val chapter: BookChapter, val status: Int

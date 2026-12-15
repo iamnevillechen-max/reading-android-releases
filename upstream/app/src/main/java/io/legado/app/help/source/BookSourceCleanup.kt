@@ -7,11 +7,13 @@ import io.legado.app.constant.AppPattern
 import io.legado.app.data.AppDatabase
 import io.legado.app.data.appDb
 import io.legado.app.data.dao.BookSourceDao.CleanupRow
+import io.legado.app.data.entities.BookSource
+import io.legado.app.service.SourceAuditJobService
 import io.legado.app.model.cloud.CloudReader
 import splitties.init.appCtx
 
 /**
- * Offline maintenance. The extra group travels with the flags in the same transaction
+ * Reversible maintenance. The extra group travels with the flags in the same transaction
  * and backup, so recovery needs no external ledger. Never delete or deserialize a rule.
  */
 internal object BookSourceCleanup {
@@ -49,6 +51,8 @@ internal object BookSourceCleanup {
     @Synchronized
     fun configure(enable: Boolean, restore: Boolean = false): Counts {
         check(prefs.edit().putBoolean("enabled", enable && !restore).commit())
+        SourceAuditJobService.reconcile()
+        if (!enabled) runCatching { SourceAuditStore.local.reset() }
         return when {
             restore -> applyChanges(appDb, restore = true)
             enable -> applyChanges(appDb)
@@ -58,6 +62,29 @@ internal object BookSourceCleanup {
 
     @Synchronized
     fun currentCounts(): Counts = applyChanges(appDb, countOnly = true)
+
+    internal fun candidate(db: AppDatabase, id: Long): BookSource? {
+        val source = db.bookSourceDao.auditCandidate(id) ?: return null
+        if (source.bookSourceGroup.orEmpty().split(AppPattern.splitGroupRegex).any { it.trim() in markers } ||
+            BookSourceRemovalStore.wasRestored(source.bookSourceUrl)) return null
+        return source
+    }
+
+    /** Revalidate the current rule and references on the writer connection, never over the network. */
+    @Synchronized
+    internal fun disableConfirmed(db: AppDatabase, id: Long, digest: String, stillIdle: () -> Boolean) {
+        if (!enabled || !stillIdle()) return
+        db.runInTransaction {
+            val source = candidate(db, id) ?: return@runInTransaction
+            if (SourceAudit.digest(source) != digest || !stillIdle()) return@runInTransaction
+            disable(db, source.bookSourceUrl, source.bookSourceGroup, if (source.enabledExplore) BOTH else SOURCE)
+        }
+    }
+
+    private fun disable(db: AppDatabase, id: String, groups: String?, tag: String) {
+        val tagged = groups?.takeIf { it.isNotBlank() }?.let { "$it,$tag" } ?: tag
+        db.bookSourceDao.setCleanupState(id, tagged, tag == DISCOVERY, false)
+    }
 
     private fun marker(row: CleanupRow, groups: List<String>): String? {
         if (groups.any { it in markers } || BookSourceRemovalStore.wasRestored(row.bookSourceUrl)) return null
@@ -101,8 +128,7 @@ internal object BookSourceCleanup {
                             dao.setCleanupState(after, untagged, true, tag != SOURCE)
                         }
                     } else {
-                        val tagged = row.bookSourceGroup?.takeIf { it.isNotBlank() }?.let { "$it,$tag" } ?: tag
-                        dao.setCleanupState(after, tagged, tag == DISCOVERY, false)
+                        disable(db, after, row.bookSourceGroup, tag)
                     }
                     if (tag == DISCOVERY) discovery++ else sources++
                 }

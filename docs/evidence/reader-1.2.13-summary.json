@@ -211,5 +211,34 @@
     },
     "cleanupMixedPages": 662,
     "privateSourceDataUploaded": false
+  },
+  "publication": {
+    "release": "https://github.com/iamnevillechen-max/reading-android-releases/releases/tag/v1.2.13",
+    "latestVersion": "1.2.13",
+    "stableUpdateManifestVerified": true,
+    "serverAssetsChecked": 4,
+    "publicDownloads": [
+      {
+        "file": "Reader.apk",
+        "bytes": 30865290,
+        "sha256": "1d4f09dc6af4216ce0848630cb790288f28313e239fb664c3e74e005b679ce4f"
+      },
+      {
+        "file": "Reader-1.2.13-source.zip",
+        "bytes": 9836330,
+        "sha256": "1b2109d47358ed86f46ae7b30095912c73906fbc199596d17e696527622cb511"
+      },
+      {
+        "file": "VerifiedBookSources.json",
+        "bytes": 34895,
+        "sha256": "f2abd814950973cc87a9ee7b0a1c5101252635fa6089f9b6eb88454479a50ee1"
+      },
+      {
+        "file": "update.json",
+        "bytes": 1183,
+        "sha256": "3652b8091a65c5796bfe1083ebacfc7fe31ddfaa6491806ae687217f2c71b48f"
+      }
+    ],
+    "verificationRun": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/49458135274"
   }
 }

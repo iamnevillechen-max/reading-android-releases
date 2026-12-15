@@ -4,6 +4,11 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import io.legado.app.base.BaseService
+import io.legado.app.help.source.SourceAuditGate
+import io.legado.app.service.AudioPlayService
+import io.legado.app.service.BaseReadAloudService
+import io.legado.app.service.CacheBookService
+import io.legado.app.service.CheckSourceService
 import io.legado.app.utils.LogUtils
 import java.lang.ref.WeakReference
 
@@ -66,10 +71,12 @@ object LifecycleHelp : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityStarted(activity: Activity) {
+        SourceAuditGate.enter(activity)
         LogUtils.d(TAG, "${activity::class.simpleName} onStart")
     }
 
     override fun onActivityDestroyed(activity: Activity) {
+        SourceAuditGate.leave(activity)
         LogUtils.d(TAG, "${activity::class.simpleName} onDestroy")
         for (temp in activities) {
             if (temp.get() != null && temp.get() === activity) {
@@ -87,6 +94,7 @@ object LifecycleHelp : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityStopped(activity: Activity) {
+        SourceAuditGate.leave(activity)
         LogUtils.d(TAG, "${activity::class.simpleName} onStop")
     }
 
@@ -97,12 +105,17 @@ object LifecycleHelp : Application.ActivityLifecycleCallbacks {
 
     @Synchronized
     fun onServiceCreate(service: BaseService) {
+        if (service is BaseReadAloudService || service is AudioPlayService ||
+            service is CheckSourceService || service is CacheBookService) {
+            SourceAuditGate.enter(service)
+        }
         LogUtils.d(TAG, "${service::class.simpleName} onCreate")
         services.add(WeakReference(service))
     }
 
     @Synchronized
     fun onServiceDestroy(service: BaseService) {
+        SourceAuditGate.leave(service)
         LogUtils.d(TAG, "${service::class.simpleName} onDestroy")
         for (temp in services) {
             if (temp.get() != null && temp.get() === service) {

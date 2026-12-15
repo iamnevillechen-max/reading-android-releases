@@ -36,6 +36,7 @@ import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.elevation
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.service.BaseReadAloudService
+import io.legado.app.service.SourceAuditJobService
 import io.legado.app.ui.about.CrashLogsDialog
 import io.legado.app.ui.main.bookshelf.BaseBookshelfFragment
 import io.legado.app.ui.main.bookshelf.style1.BookshelfFragment1
@@ -128,6 +129,7 @@ class MainActivity : VMBaseActivity<ActivityMainBinding, MainViewModel>(),
             setLocalPassword()
             // Complete the additive local rule migration before book refresh/restoration.
             VerifiedSourceBootstrap.ensureSeeded()
+            launch(IO) { SourceAuditJobService.reconcile() }
             ReaderStartupUpdates.ready()
             notifyAppCrash()
             //备份同步

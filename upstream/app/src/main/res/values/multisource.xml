@@ -14,7 +14,11 @@
     <string name="multisource_aloud">朗讀進行中。結果已保存，下次開啟本章使用。</string>
     <string name="multisource_enabled_next">設定已保存，下次載入章節生效。</string>
     <string name="source_cleanup">自动清理失效书源</string>
-    <string name="source_cleanup_status">自动清理已%1$s。已停用 %2$d 个书源，另有 %3$d 个只停用发现，搜索仍可用。\n\n启动后和校验完成时检查本地记录。只处理空规则、明确的规则错误和校验失败的发现入口。保留书架、登录来源及临时网络故障的书源。规则仍在本机。</string>
+    <string name="source_cleanup_status">自动清理已%1$s。已停用 %2$d 个书源，另有 %3$d 个只停用发现，搜索仍可用。\n\n启动后检查本地失效记录。充电、连接不限流量的 Wi‑Fi 且阅读在后台时，分批校验公开入口。看书或听书时暂停。多次确认失效才停用，规则保留在本机。</string>
+    <string name="source_audit_progress">本轮已筛查 %1$d 个，已联网校验 %2$d 个。待复核 %3$d 个。\n最近校验　%4$s</string>
+    <string name="source_audit_waiting">等待系统安排</string>
+    <string name="source_audit_off">后台联网校验已关闭。</string>
+    <string name="source_audit_unavailable">后台校验暂未就绪，下次打开阅读时重试。</string>
     <string name="source_cleanup_on">开启</string>
     <string name="source_cleanup_off">关闭</string>
     <string name="source_cleanup_restore">全部恢复并关闭</string>

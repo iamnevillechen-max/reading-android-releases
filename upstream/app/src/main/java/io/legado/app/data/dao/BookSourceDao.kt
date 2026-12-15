@@ -275,6 +275,21 @@ interface BookSourceDao {
     @Query("SELECT EXISTS(select 1 from book_sources where bookSourceUrl = :key)")
     fun has(key: String): Boolean
 
+    // A monotonically advancing window avoids full rule lists and OFFSET drift when
+    // rules become disabled. A rowid is only a hint, never proof of rule identity.
+    @Query("select rowid from book_sources where rowid > :after order by rowid limit :limit")
+    fun auditIds(after: Long, limit: Int): List<Long>
+
+    @Query("""select b.* from book_sources b where b.rowid = :id and b.enabled = 1
+        and b.bookSourceType = 0 and coalesce(b.searchUrl,'') <> 'reader-cloud://source'
+        and coalesce(trim(b.loginUrl),'') = '' and coalesce(trim(b.loginUi),'') = ''
+        and coalesce(trim(b.loginCheckJs),'') = '' and coalesce(trim(b.header),'') in ('','{}','null')
+        and coalesce(trim(b.jsLib),'') = ''
+        and not exists (select 1 from books where origin = b.bookSourceUrl)
+        and not exists (select 1 from searchBooks where origin = b.bookSourceUrl)
+        and not exists (select 1 from caches where `key` in ('loginHeader_' || b.bookSourceUrl, 'userInfo_' || b.bookSourceUrl))""")
+    fun auditCandidate(id: Long): BookSource?
+
     // Only lightweight fields leave SQLite. Never materialize rule text to clean a library.
     @Query("""select bookSourceUrl, bookSourceGroup, enabled, enabledExplore,
         substr(bookSourceComment,1,256) as evidence,
@@ -290,7 +305,7 @@ interface BookSourceDao {
         and coalesce(trim(loginUrl),'') = '' and coalesce(trim(loginUi),'') = ''
         and coalesce(trim(loginCheckJs),'') = '' and coalesce(trim(header),'') in ('','{}','null')
         and bookSourceUrl not in (select origin from books union select origin from searchBooks)
-        and not exists (select 1 from caches where `key` = 'loginHeader_' || book_sources.bookSourceUrl)
+        and not exists (select 1 from caches where `key` in ('loginHeader_' || book_sources.bookSourceUrl, 'userInfo_' || book_sources.bookSourceUrl))
         order by bookSourceUrl limit :limit""")
     fun cleanupPage(after: String, limit: Int): List<CleanupRow>
 

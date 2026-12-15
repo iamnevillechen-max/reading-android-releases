@@ -31,6 +31,8 @@ import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.config.LocalConfig
 import io.legado.app.help.source.BookSourceCleanup
 import io.legado.app.help.source.BookSourceRemovalStore
+import io.legado.app.help.source.SourceAuditStore
+import io.legado.app.service.SourceAuditJobService
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.primaryColor
 import io.legado.app.lib.theme.primaryTextColor
@@ -276,7 +278,11 @@ class BookSourceActivity : VMBaseActivity<ActivityBookSourceBinding, BookSourceV
     }
 
     private fun showSourceCleanup() {
-        viewModel.execute(scope = lifecycleScope) { BookSourceCleanup.currentCounts() }.onSuccess { counts ->
+        viewModel.execute(scope = lifecycleScope) {
+            SourceAuditJobService.reconcile()
+            Triple(BookSourceCleanup.currentCounts(), SourceAuditJobService.scheduled(),
+                runCatching { SourceAuditStore.local.status() }.getOrNull())
+        }.onSuccess { (counts, scheduled, progress) ->
             val active = BookSourceCleanup.enabled
             val state = if (active) R.string.source_cleanup_on else R.string.source_cleanup_off
             val action = if (active) R.string.source_cleanup_stop else R.string.source_cleanup_start
@@ -286,9 +292,20 @@ class BookSourceActivity : VMBaseActivity<ActivityBookSourceBinding, BookSourceV
                 }.onSuccess { toastOnUi(getString(R.string.source_cleanup_changed, it.total)) }
                     .onError { toastOnUi(R.string.source_review_error) }
             }
+            val summary = getString(R.string.source_cleanup_status, getString(state), counts.sources, counts.discovery)
+            val audit = when {
+                !active -> getString(R.string.source_audit_off)
+                !scheduled || progress == null -> getString(R.string.source_audit_unavailable)
+                else -> {
+                    val last = if (progress.lastCheck == 0L) getString(R.string.source_audit_waiting)
+                        else java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                            .format(java.util.Date(progress.lastCheck))
+                    getString(R.string.source_audit_progress, progress.visited, progress.checked, progress.pending, last)
+                }
+            }
             val dialog = AlertDialog.Builder(this@BookSourceActivity)
                 .setTitle(R.string.source_cleanup)
-                .setMessage(getString(R.string.source_cleanup_status, getString(state), counts.sources, counts.discovery))
+                .setMessage(summary + "\n\n" + audit)
                 .setPositiveButton(action) { _, _ -> change(!active) }
                 .setNegativeButton(android.R.string.cancel, null)
             if (counts.total > 0) dialog.setNeutralButton(R.string.source_cleanup_restore) { _, _ ->
