@@ -9,7 +9,6 @@ import androidx.room.Transaction
 import androidx.room.Update
 import io.legado.app.constant.AppPattern
 import io.legado.app.data.entities.BookSource
-import io.legado.app.data.entities.ExploreSourceSpec
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.utils.cnCompare
 import io.legado.app.utils.splitNotBlank
@@ -217,16 +216,15 @@ interface BookSourceDao {
         b.customOrder asc, b.bookSourceUrl asc""")
     val aggregateExploreParts: List<BookSourcePart>
 
-    @get:Query("""select bp.bookSourceUrl, bp.bookSourceName, bp.bookSourceGroup, bp.customOrder,
-        bp.enabled, bp.enabledExplore, bp.hasLoginUrl, bp.lastUpdateTime, bp.respondTime,
-        bp.weight, bp.hasExploreUrl, b.exploreUrl as menu from book_sources b join book_sources_part bp
-        on b.bookSourceUrl = bp.bookSourceUrl where b.enabled = 1 and b.enabledExplore = 1
-        and b.exploreUrl is not null and trim(b.exploreUrl) <> ''
-        and coalesce(b.searchUrl, '') <> 'reader-cloud://source'
-        order by case when lower(substr(ltrim(b.exploreUrl), 1, 4)) in ('<js>', '@js:') then 1 else 0 end,
-        b.customOrder asc, b.bookSourceUrl asc""")
-    val aggregateExploreSpecs: List<ExploreSourceSpec>
+    /** Fetch only the menu being parsed. A catalogue can contain tens of MB of scripts. */
+    @Query("select exploreUrl from book_sources where bookSourceUrl = :id and enabled = 1 and enabledExplore = 1")
+    fun exploreMenu(id: String): String?
 
+    @Query("select bookSourceUrl from book_sources order by customOrder asc")
+    fun backupSourceIds(): List<String>
+
+    @Query("select * from book_sources where bookSourceUrl in (:urls)")
+    fun backupSources(urls: List<String>): List<BookSource>
 
     @get:Query("select * from book_sources where enabled = 0 order by customOrder")
     val allDisabled: List<BookSource>
@@ -276,6 +274,37 @@ interface BookSourceDao {
 
     @Query("SELECT EXISTS(select 1 from book_sources where bookSourceUrl = :key)")
     fun has(key: String): Boolean
+
+    // Only lightweight fields leave SQLite. Never materialize rule text to clean a library.
+    @Query("""select bookSourceUrl, bookSourceGroup, enabled, enabledExplore,
+        substr(bookSourceComment,1,256) as evidence,
+        (coalesce(trim(searchUrl),'') = '' and coalesce(trim(exploreUrl),'') = ''
+         and coalesce(trim(bookUrlPattern),'') = '' and coalesce(trim(jsLib),'') = ''
+         and coalesce(ruleBookInfo,'') in ('','{}','null') and coalesce(ruleToc,'') in ('','{}','null')
+         and coalesce(ruleContent,'') in ('','{}','null') and coalesce(ruleSearch,'') in ('','{}','null')
+         and coalesce(ruleExplore,'') in ('','{}','null')) as emptyRule
+        from book_sources where bookSourceUrl > :after and enabled = 1 and bookSourceType = 0
+        and (bookSourceGroup like '%失效%' or
+             (coalesce(trim(searchUrl),'') = '' and coalesce(trim(exploreUrl),'') = ''))
+        and coalesce(searchUrl,'') <> 'reader-cloud://source'
+        and coalesce(trim(loginUrl),'') = '' and coalesce(trim(loginUi),'') = ''
+        and coalesce(trim(loginCheckJs),'') = '' and coalesce(trim(header),'') in ('','{}','null')
+        and bookSourceUrl not in (select origin from books union select origin from searchBooks)
+        and not exists (select 1 from caches where `key` = 'loginHeader_' || book_sources.bookSourceUrl)
+        order by bookSourceUrl limit :limit""")
+    fun cleanupPage(after: String, limit: Int): List<CleanupRow>
+
+    @Query("""select bookSourceUrl, bookSourceGroup, enabled, enabledExplore, null as evidence, 0 as emptyRule
+        from book_sources where bookSourceUrl > :after and bookSourceGroup like '%' || :marker || '%'
+        order by bookSourceUrl limit :limit""")
+    fun cleanedPage(after: String, marker: String, limit: Int): List<CleanupRow>
+
+    @Query("""update book_sources set bookSourceGroup = :groups, enabled = :active,
+        enabledExplore = :explore where bookSourceUrl = :id""")
+    fun setCleanupState(id: String, groups: String?, active: Boolean, explore: Boolean)
+
+    data class CleanupRow(val bookSourceUrl: String, val bookSourceGroup: String?, val enabled: Boolean,
+        val enabledExplore: Boolean, val evidence: String?, val emptyRule: Boolean)
 
     /** Keyset pages keep migration independent of rule count and rule body size. */
     @Query("select * from book_sources where (:after is null or bookSourceUrl > :after) order by bookSourceUrl limit :limit")

@@ -109,6 +109,11 @@
     </item>
 
     <item
+        android:id="@+id/menu_source_cleanup"
+        android:title="@string/source_cleanup"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_review_missing_sources"
         android:title="@string/review_missing_sources"
         app:showAsAction="never" />

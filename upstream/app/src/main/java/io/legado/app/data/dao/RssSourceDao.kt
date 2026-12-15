@@ -41,6 +41,9 @@ interface RssSourceDao {
     @get:Query("SELECT * FROM rssSources order by customOrder")
     val all: List<RssSource>
 
+    @Query("select sourceUrl from rssSources order by customOrder")
+    fun backupSourceIds(): List<String>
+
     @get:Query("select count(sourceUrl) from rssSources")
     val size: Int
 

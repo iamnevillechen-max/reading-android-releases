@@ -64,6 +64,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import splitties.init.appCtx
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
@@ -97,7 +98,7 @@ object ReadBook : CoroutineScope by MainScope() {
 
     private val pendingChapterSpeech = AtomicReference<PendingChapterSpeech?>(null)
     var msg: String? = null
-    private val loadingChapters = arrayListOf<Int>()
+    private val loadingChapters = hashMapOf<Int, Long>()
     private val readRecord = ReadRecord()
     private val chapterLoadingJobs = ConcurrentHashMap<Int, Coroutine<*>>()
     private val prevChapterLoadingLock = Mutex()
@@ -266,8 +267,9 @@ object ReadBook : CoroutineScope by MainScope() {
     var webBookProgress: BookProgress? = null
 
     var preDownloadTask: Job? = null
-    val downloadedChapters = hashSetOf<Int>()
-    val downloadFailChapters = hashMapOf<Int, Int>()
+    // Foreground loads and both directions of background preloading can finish concurrently.
+    val downloadedChapters: MutableSet<Int> = Collections.newSetFromMap(ConcurrentHashMap<Int, Boolean>())
+    val downloadFailChapters: MutableMap<Int, Int> = ConcurrentHashMap()
     var contentProcessor: ContentProcessor? = null
     val downloadScope = CoroutineScope(SupervisorJob() + IO)
     val preDownloadSemaphore = Semaphore(2)
@@ -888,13 +890,15 @@ object ReadBook : CoroutineScope by MainScope() {
         resetPageOffset: Boolean = false,
         success: (() -> Unit)? = null
     ) {
+        val epoch = readingEpoch
         Coroutine.async {
-            val book = book!!
+            val book = book ?: return@async
             val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, index) ?: return@async
-            if (addLoading(index)) {
+            startLoading(index, epoch) {
                 val raw = BookHelp.getContent(book, chapter, allowMultiSource = false)
-                cachedChapterContent(book, chapter, raw)?.let { text ->
-                    if (ReadBook.book?.bookUrl != book.bookUrl) return@async
+                val text = cachedChapterContent(book, chapter, raw)
+                if (readingEpoch != epoch || ReadBook.book?.bookUrl != book.bookUrl) return@async
+                if (text != null) {
                     contentLoadFinish(
                         book,
                         chapter,
@@ -903,11 +907,9 @@ object ReadBook : CoroutineScope by MainScope() {
                         resetPageOffset,
                         success = success
                     )
-                } ?: download(
-                    downloadScope,
-                    chapter,
-                    resetPageOffset
-                )
+                } else {
+                    download(downloadScope, chapter, resetPageOffset)
+                }
             }
         }.onError {
             AppLog.put("加载正文出错\n${it.localizedMessage}")
@@ -920,19 +922,22 @@ object ReadBook : CoroutineScope by MainScope() {
         resetPageOffset: Boolean = false,
         success: (() -> Unit)? = null
     ) = withContext(IO) {
-        if (addLoading(index)) {
+        val epoch = readingEpoch
+        if (addLoading(index, epoch)) {
             try {
-                val book = book!!
-                val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, index)!!
+                val book = book ?: return@withContext
+                val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, index) ?: return@withContext
                 val raw = BookHelp.getContent(book, chapter, allowMultiSource = false)
                 val content = cachedChapterContent(book, chapter, raw) ?: downloadAwait(chapter)
-                if (ReadBook.book?.bookUrl != book.bookUrl) return@withContext
+                if (readingEpoch != epoch || ReadBook.book?.bookUrl != book.bookUrl) return@withContext
                 contentLoadFinishAwait(book, chapter, content, upContent, resetPageOffset)
                 success?.invoke()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 AppLog.put("加载正文出错\n${e.localizedMessage}")
             } finally {
-                removeLoading(index)
+                removeLoading(index, epoch)
             }
         }
     }
@@ -968,6 +973,7 @@ object ReadBook : CoroutineScope by MainScope() {
             upToc()
             return
         }
+        val epoch = readingEpoch
         val book = book ?: return
         val chapter = appDb.bookChapterDao.getChapter(book.bookUrl, index) ?: return
         val original = if (book.isOnLineTxt) BookHelp.getContent(book, chapter, allowMultiSource = false) else null
@@ -987,10 +993,10 @@ object ReadBook : CoroutineScope by MainScope() {
                 }
                 currentCoroutineContext().ensureActive()
             }
-            if (ReadBook.book?.bookUrl == book.bookUrl) downloadedChapters.add(chapter.index)
+            if (readingEpoch == epoch && ReadBook.book?.bookUrl == book.bookUrl) downloadedChapters.add(chapter.index)
         } else {
             delay(1000)
-            if (addLoading(index)) {
+            startLoading(index, epoch) {
                 download(downloadScope, chapter, false, preDownloadSemaphore)
             }
         }
@@ -1044,16 +1050,29 @@ object ReadBook : CoroutineScope by MainScope() {
         }
     }
 
+    // A successful handoff releases its slot in the completion callback. A failed cache
+    // read or a cancelled handoff must not leave the chapter permanently "loading".
+    private inline fun startLoading(index: Int, epoch: Long, start: () -> Unit) {
+        if (!addLoading(index, epoch)) return
+        var handedOff = false
+        try {
+            start()
+            handedOff = true
+        } finally {
+            if (!handedOff) removeLoading(index, epoch)
+        }
+    }
+
     @Synchronized
-    private fun addLoading(index: Int): Boolean {
-        if (loadingChapters.contains(index)) return false
-        loadingChapters.add(index)
+    private fun addLoading(index: Int, epoch: Long): Boolean {
+        if (readingEpoch != epoch || loadingChapters[index] == epoch) return false
+        loadingChapters[index] = epoch
         return true
     }
 
     @Synchronized
-    fun removeLoading(index: Int) {
-        loadingChapters.remove(index)
+    private fun removeLoading(index: Int, epoch: Long = readingEpoch) {
+        if (loadingChapters[index] == epoch) loadingChapters.remove(index)
     }
 
     /**
@@ -1174,14 +1193,13 @@ object ReadBook : CoroutineScope by MainScope() {
         job.start()
     }
 
-    suspend fun contentLoadFinishAwait(
+    private suspend fun contentLoadFinishAwait(
         book: Book,
         chapter: BookChapter,
         content: String,
         upContent: Boolean = true,
         resetPageOffset: Boolean
     ) {
-        removeLoading(chapter.index)
         if (cloudTocPending?.bookUrl == book.bookUrl) return
         val tocEpoch = cloudTocEpoch
         if (bookSource?.let { CloudReader.isRemote(it, book) } == true &&
@@ -1430,20 +1448,28 @@ object ReadBook : CoroutineScope by MainScope() {
                 launch {
                     val maxChapterIndex =
                         min(durChapterIndex + AppConfig.preDownloadNum, chapterSize)
-                    for (i in durChapterIndex.plus(2)..maxChapterIndex) {
-                        if (downloadedChapters.contains(i) && !prepareDerived) continue
-                        if ((downloadFailChapters[i] ?: 0) >= 3) continue
-                        downloadIndex(i)
-                    }
+                    preloadRange(durChapterIndex.plus(2)..maxChapterIndex, prepareDerived)
                 }
                 launch {
                     val minChapterIndex = durChapterIndex - min(5, AppConfig.preDownloadNum)
-                    for (i in durChapterIndex.minus(2) downTo minChapterIndex) {
-                        if (downloadedChapters.contains(i) && !prepareDerived) continue
-                        if ((downloadFailChapters[i] ?: 0) >= 3) continue
-                        downloadIndex(i)
-                    }
+                    preloadRange(durChapterIndex.minus(2) downTo minChapterIndex, prepareDerived)
                 }
+            }
+        }
+    }
+
+    private suspend fun preloadRange(indices: IntProgression, prepareDerived: Boolean) {
+        for (index in indices) {
+            currentCoroutineContext().ensureActive()
+            if (!prepareDerived && downloadedChapters.contains(index)) continue
+            if ((downloadFailChapters[index] ?: 0) >= 3) continue
+            try {
+                downloadIndex(index)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // A broken future chapter must not terminate the active narration service.
+                AppLog.put("跳过预读失败的章节：${error.javaClass.simpleName}")
             }
         }
     }

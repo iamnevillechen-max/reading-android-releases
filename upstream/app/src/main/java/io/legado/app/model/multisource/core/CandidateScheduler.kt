@@ -20,44 +20,75 @@ object CandidateScheduler {
     data class Selection(val candidates: List<Candidate>, val state: State)
     enum class Outcome { SUCCESS, NO_MATCH, TIMEOUT, FAILURE }
 
-    fun choose(candidates: List<Candidate>, state: State, now: Long, limit: Int): Selection {
-        val ordered = candidates.sortedWith(compareBy<Candidate> { it.priority }.thenBy { it.order }.thenBy { it.id })
-        val count = limit.coerceIn(1, 6)
-        fun freshKnown(candidate: Candidate): Boolean {
-            if (!candidate.known || state.knownThrough?.let { candidate.knownPosition() <= it } == true) return false
-            val health = state.history[candidate.id]
-            return health == null || candidate.knownAt > health.knownAt
-        }
-        // New manual metadata can recover an earlier failed unknown lookup once. The
-        // watermark advances at selection, so in-flight preloads cannot bypass it again.
-        fun available(candidate: Candidate) =
-            (state.history[candidate.id]?.retryUntil ?: 0) <= now || freshKnown(candidate)
-        // A newly found same-book result is useful even after unknown-source discovery
-        // advanced. Its separate watermark prevents evicted failures or concurrent preloads
-        // from repeatedly treating the original known prefix as newly discovered.
-        val successful = ordered.filter { available(it) && state.history[it.id]?.successful == true }
-        val newlyKnown = ordered.filter { candidate ->
-            freshKnown(candidate) && state.history[candidate.id]?.successful != true
-        }.sortedBy { it.knownPosition() }
-        val preferred = (successful + newlyKnown).take(count)
-        val knownThrough = preferred.asSequence().filter { it in newlyKnown }.map { it.knownPosition() }
-            .plus(listOfNotNull(state.knownThrough)).maxOrNull()
-        val selected = preferred.toMutableList()
-        val selectedIds = preferred.mapTo(hashSetOf()) { it.id }
-        var cursor = preferred.lastOrNull { state.history[it.id]?.successful != true }?.id ?: state.cursor
-        val cursorIndex = ordered.indexOfFirst { it.id == cursor }
-        if (selected.size < count && ordered.isNotEmpty()) {
-            for (step in 1..ordered.size) {
-                val candidate = ordered[(cursorIndex + step) % ordered.size]
-                if (candidate.id in selectedIds || !available(candidate)) continue
-                selected += candidate
-                selectedIds += candidate.id
-                cursor = candidate.id
-                if (selected.size == count) break
+    private val standardOrder = compareBy<Candidate> { it.order }.thenBy { it.id }
+    private val rescueOrder = compareBy<Candidate> { it.priority }.then(standardOrder)
+    private val discoveryOrder = compareBy<Candidate> { it.knownAt }.then(standardOrder)
+
+    /** Immutable, shared by preloads and foreground reads of the same source revision. */
+    class Catalogue(candidates: List<Candidate>) {
+        private val byId = candidates.associateBy { it.id }
+        private val ordinary = candidates.sortedWith(standardOrder)
+        private val prioritized by lazy { ordinary.sortedWith(rescueOrder) }
+
+        /** Only the history, current book matches and the requested slice need inspection. */
+        fun choose(state: State, now: Long, limit: Int, known: Map<String, Long>,
+            excluded: Set<String>, rescue: Boolean): Selection {
+            val ordered = if (rescue) prioritized else ordinary
+            val comparator = if (rescue) rescueOrder else standardOrder
+            val count = limit.coerceIn(1, 6)
+            fun metadata(candidate: Candidate): Candidate {
+                val time = known[candidate.id] ?: return candidate
+                return candidate.copy(known = true, knownAt = time)
             }
+            fun freshKnown(candidate: Candidate): Boolean {
+                if (!candidate.known || state.knownThrough?.let { candidate.knownPosition() <= it } == true) return false
+                val health = state.history[candidate.id]
+                return health == null || candidate.knownAt > health.knownAt
+            }
+            fun available(candidate: Candidate) =
+                (state.history[candidate.id]?.retryUntil ?: 0) <= now || freshKnown(candidate)
+
+            val selected = state.history.asSequence()
+                .filter { (id, health) -> health.successful && id !in excluded }
+                .mapNotNull { byId[it.key] }.map(::metadata).filter(::available)
+                .sortedWith(comparator).take(count).toMutableList()
+            // Fresh manual matches can override backoff once. Keep at most six, even if
+            // a manual search found the same book in thousands of sources.
+            val remaining = count - selected.size
+            val fresh = ArrayList<Candidate>(remaining)
+            if (remaining > 0) for (id in known.keys) {
+                if (id in excluded || state.history[id]?.successful == true) continue
+                val candidate = metadata(byId[id] ?: continue)
+                if (!freshKnown(candidate)) continue
+                val position = fresh.indexOfFirst { discoveryOrder.compare(candidate, it) < 0 }
+                if (position >= 0) fresh.add(position, candidate)
+                else if (fresh.size < remaining) fresh.add(candidate)
+                if (fresh.size > remaining) fresh.removeAt(remaining)
+            }
+            selected += fresh
+            val knownThrough = fresh.lastOrNull()?.knownPosition() ?: state.knownThrough
+            var cursor = fresh.lastOrNull()?.id ?: state.cursor
+            // An excluded cursor was absent from the old filtered list. Start at the
+            // beginning in that case, including subsequent waves within one chapter.
+            val previous = cursor?.takeUnless { it in excluded }?.let { byId[it] }
+            val cursorIndex = previous?.let { ordered.binarySearch(it, comparator) } ?: -1
+            for (step in 1..ordered.size) {
+                if (selected.size == count) break
+                val source = ordered[(cursorIndex + step) % ordered.size]
+                if (source.id in excluded || selected.any { it.id == source.id }) continue
+                val candidate = metadata(source)
+                if (!available(candidate)) continue
+                selected += candidate
+                cursor = candidate.id
+            }
+            return Selection(selected, state.copy(cursor = cursor, knownThrough = knownThrough))
         }
-        return Selection(selected, state.copy(cursor = cursor, knownThrough = knownThrough))
     }
+
+    fun choose(candidates: List<Candidate>, state: State, now: Long, limit: Int): Selection =
+        Catalogue(candidates).choose(state, now, limit,
+            candidates.asSequence().filter { it.known }.associate { it.id to it.knownAt },
+            emptySet(), rescue = true)
 
     fun record(state: State, sourceId: String, outcome: Outcome, now: Long, knownAt: Long = 0): State {
         val history = LinkedHashMap(state.history)

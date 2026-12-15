@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import io.legado.app.data.appDb
 import io.legado.app.data.entities.BookSource
-import io.legado.app.data.entities.ExploreSourceSpec
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.rule.ExploreKind
 import io.legado.app.help.source.exploreKinds
@@ -54,11 +53,12 @@ object ExploreAggregation {
     private var catalogue: ExploreCatalogue? = null
     private var sourceParts: Map<String, BookSourcePart> = emptyMap()
     private var orderedSources: List<BookSourcePart> = emptyList()
-    private var orderedSpecs: List<ExploreSourceSpec> = emptyList()
     private var catalogueDatabaseRevision = ""
     private val sourceVersions = hashMapOf<String, String>()
     private val checkedSources = ConcurrentHashMap.newKeySet<String>()
-    private var dynamicSourceIds: Set<String> = emptySet()
+    // Only the loadLock owner mutates this set, after a fetch has been delivered.
+    private val dynamicSourceIds = hashSetOf<String>()
+    private data class Menu(val routes: List<ExploreRoute>?)
     private val settledDynamicMenus = ConcurrentHashMap.newKeySet<String>()
     private val pendingDynamicRefresh = ConcurrentHashMap.newKeySet<String>()
     private val dynamicCursor = AggregateLoader.Cursor()
@@ -187,8 +187,7 @@ object ExploreAggregation {
         val position = cursor ?: AggregateLoader.Cursor(preferences.getInt(CURSOR_KEY, 0)).also { cursor = it }
         try {
             val stable = stableSources() ?: return@withLock
-            val (configuration, specs) = stable
-            val sources = if (scanConfiguration == configuration) orderedSources else specs.map { it.source }
+            val (configuration, sources) = stable
             val mutations = AggregationDatabaseRevision.bookChanges(catalogueDatabaseRevision)
             if (mutations.revision != databaseRevision) return@withLock
             val store = synchronized(observerLock) {
@@ -197,8 +196,10 @@ object ExploreAggregation {
                     val ids = sources.mapTo(hashSetOf()) { it.bookSourceUrl }
                     val changed = mutations.sources
                     if (changed == null) { sourceVersions.clear(); settledDynamicMenus.clear(); pendingDynamicRefresh.clear() }
-                    dynamicSourceIds = specs.filter { ExploreLiteralRules.dynamic(it.menu.orEmpty()) }
-                        .mapTo(hashSetOf()) { it.source.bookSourceUrl }
+                    if (changed == null) dynamicSourceIds.clear() else {
+                        dynamicSourceIds.retainAll(ids)
+                        dynamicSourceIds.removeAll(changed)
+                    }
                     settledDynamicMenus.retainAll(dynamicSourceIds)
                     pendingDynamicRefresh.retainAll(dynamicSourceIds)
                     if (refresh) pendingDynamicRefresh.addAll(dynamicSourceIds)
@@ -216,7 +217,6 @@ object ExploreAggregation {
                     }
                     sourceParts = sources.associateBy { it.bookSourceUrl }
                     orderedSources = sources
-                    orderedSpecs = specs
                     scanConfiguration = configuration
                     catalogueDatabaseRevision = mutations.revision
                     catalogueLoadedAt = 0
@@ -252,6 +252,8 @@ object ExploreAggregation {
                 synchronized(observerLock) { changes.value = changes.value + 1 }
             }
             val pending = arrayListOf<Pair<BookSourcePart, List<ExploreRoute>?>>()
+            var pendingRoutes = 0
+            var pendingChars = 0
             suspend fun commitBatch() {
                 owner.ensureActive()
                 if (!current() || pending.isEmpty()) return
@@ -259,6 +261,8 @@ object ExploreAggregation {
                 checkedSources.addAll(pending.map { it.first.bookSourceUrl })
                 val hasRoutes = pending.any { !it.second.isNullOrEmpty() }
                 pending.clear()
+                pendingRoutes = 0
+                pendingChars = 0
                 updateProgress(sources.size)
                 publish(force = firstRoutes && hasRoutes)
                 if (hasRoutes) firstRoutes = false
@@ -268,26 +272,35 @@ object ExploreAggregation {
             val claims = position.round(sources.size, MAX_CATEGORY_SOURCES_PER_ROUND) {
                 sources[it].bookSourceUrl !in checkedSources
             }
-            AggregateLoader.load(specs, timeoutMillis = CATEGORY_BUDGET_MILLIS * 2,
+            AggregateLoader.load(sources, timeoutMillis = CATEGORY_BUDGET_MILLIS * 2,
                 budgetMillis = CATEGORY_BUDGET_MILLIS,
                 claims = AggregateLoader.Claims { if (current()) claims.next() else null },
-                fetch = { spec ->
-                    val part = spec.source
-                    val rule = spec.menu.orEmpty()
+                fetch = { part ->
                     owner.ensureActive()
-                    if (!current()) return@load emptyList<ExploreRoute>()
+                    if (!current()) return@load null
+                    val rule = appDb.bookSourceDao.exploreMenu(part.bookSourceUrl) ?: return@load null
                     // Literal menus stay independent of parsing libraries/network. Dynamic
                     // menus get a separate foreground round after this lightweight pass.
-                    if (ExploreLiteralRules.dynamic(rule)) return@load null
+                    if (ExploreLiteralRules.dynamic(rule)) return@load Menu(null)
                     val fingerprint = routeFingerprint(sourceVersions.getValue(part.bookSourceUrl), part.bookSourceUrl + "\u0000" + rule)
-                    menuRoutes(part, ExploreLiteralRules.parse(rule), fingerprint)
+                    Menu(menuRoutes(part, ExploreLiteralRules.parse(rule), fingerprint))
                 }, onResult = { index, fetched ->
                     owner.ensureActive()
                     checkRevision()
                     if (current()) {
                         val part = sources[index]
-                        pending.add(part to if (part.bookSourceUrl in dynamicSourceIds) null else fetched.orEmpty())
-                        if (pending.size >= 16) commitBatch()
+                        val routes = fetched?.routes
+                        if (fetched != null && routes == null) {
+                            dynamicSourceIds.add(part.bookSourceUrl)
+                            if (refresh) pendingDynamicRefresh.add(part.bookSourceUrl)
+                        }
+                        pending.add(part to routes)
+                        if (routes != null) {
+                            pendingRoutes += routes.size
+                            pendingChars += routes.sumOf { it.label.length + it.url.length }
+                        }
+                        // Long individual menus must not accumulate across the whole batch.
+                        if (pending.size >= 16 || pendingRoutes >= 512 || pendingChars >= 128 * 1024) commitBatch()
                     }
                 })
             owner.ensureActive()
@@ -338,21 +351,20 @@ object ExploreAggregation {
         val claims = dynamicCursor.round(sources.size, MAX_DYNAMIC_MENUS_PER_ROUND) {
             sources[it].bookSourceUrl in dynamicSourceIds && sources[it].bookSourceUrl !in settledDynamicMenus
         }
-        AggregateLoader.load(orderedSpecs, timeoutMillis = DYNAMIC_MENU_TIMEOUT_MILLIS,
+        AggregateLoader.load(sources, timeoutMillis = DYNAMIC_MENU_TIMEOUT_MILLIS,
             budgetMillis = CATEGORY_BUDGET_MILLIS,
-            claims = AggregateLoader.Claims { if (current()) claims.next() else null }, fetch = { spec ->
-                val part = spec.source
+            claims = AggregateLoader.Claims { if (current()) claims.next() else null }, fetch = { part ->
                 SourceRequestGate.request(part.bookSourceUrl) {
                     actualAttempted.add(part.bookSourceUrl)
                     val source = part.getBookSource()?.takeIf { it.enabled && it.enabledExplore }
                         ?: error("來源已變更")
-                    val menu = spec.menu
-                    check(source.exploreUrl == menu) { "來源選單已變更" }
+                    val menu = source.exploreUrl.orEmpty()
+                    check(ExploreLiteralRules.dynamic(menu)) { "來源選單已變更" }
                     val forceRefresh = part.bookSourceUrl in pendingDynamicRefresh
                     val kinds = source.exploreKinds(refresh = forceRefresh)
                     if (forceRefresh) pendingDynamicRefresh.remove(part.bookSourceUrl)
                     check(kinds.none { it.title.startsWith("ERROR:") }) { "來源分類暫時無法載入" }
-                    val fingerprint = routeFingerprint(sourceVersions.getValue(part.bookSourceUrl), part.bookSourceUrl + "\u0000" + menu.orEmpty())
+                    val fingerprint = routeFingerprint(sourceVersions.getValue(part.bookSourceUrl), part.bookSourceUrl + "\u0000" + menu)
                     menuRoutes(part, kinds, fingerprint)
                 }
             }, onResult = { index, fetched ->
@@ -390,12 +402,12 @@ object ExploreAggregation {
         return revisionToken()
     }
     private fun revisionToken() = databaseRevision
-    private fun stableSources(): Pair<String, List<ExploreSourceSpec>>? {
+    private fun stableSources(): Pair<String, List<BookSourcePart>>? {
         repeat(3) {
             val before = revision()
             val sources = synchronized(observerLock) {
-                orderedSpecs.takeIf { scanConfiguration == before }
-            } ?: appDb.bookSourceDao.aggregateExploreSpecs
+                orderedSources.takeIf { scanConfiguration == before }
+            } ?: appDb.bookSourceDao.aggregateExploreParts
             if (before == revision()) return before to sources
         }
         return null

@@ -33,6 +33,7 @@ internal object BookSourceRemovalStore {
         .takeIf { it.toByteArray(Charsets.UTF_8).size <= MAX_BYTES / 4 }
 
     private fun archiveFile(id: String) = File(directory, "${digest(id)}.json")
+    fun wasRestored(id: String): Boolean = restoredPrefs.contains(id)
     fun isArchived(id: String): Boolean = archiveFile(id).isFile
 
     private fun decode(json: String?): Record? = runCatching {

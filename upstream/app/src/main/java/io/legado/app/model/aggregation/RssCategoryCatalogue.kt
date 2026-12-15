@@ -101,6 +101,8 @@ object RssCategoryCatalogue {
             revision = menus.revision)
     }
 
+    fun hasMenu(id: String): Boolean = menus.menu(id) != null
+
     fun resolvedSortNames(source: RssSource): List<String>? {
         synchronized(lock) { if (source.sourceUrl !in fingerprints) return null }
         val version = fingerprint(source)

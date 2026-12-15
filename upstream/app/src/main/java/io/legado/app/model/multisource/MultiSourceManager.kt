@@ -8,7 +8,6 @@ import io.legado.app.data.appDb
 import io.legado.app.data.entities.Book
 import io.legado.app.data.entities.BookChapter
 import io.legado.app.data.entities.BookSource
-import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.help.book.isOnLineTxt
 import io.legado.app.model.ReadBook
 import io.legado.app.model.multisource.core.BookIdentity
@@ -54,7 +53,8 @@ object MultiSourceManager {
     private val configurationLock = Any()
     private var trackerEpoch = 0L
     private data class SourceRevision(val epoch: Long, val changes: Long)
-    private data class Configuration(val revision: SourceRevision, val limit: Int, val hash: String)
+    private data class Configuration(val revision: SourceRevision, val limit: Int, val hash: String,
+        val catalogue: CandidateScheduler.Catalogue)
     private var savedConfiguration: Configuration? = null
     private val merger by lazy { ChapterMerger(ChineseUtils::t2s) }
     private data class Saved(val version: Int, val created: Long, val configuration: String,
@@ -125,23 +125,14 @@ object MultiSourceManager {
         Unit
     }
 
-    private fun selectCandidates(book: Book, primarySource: String, configuration: String,
-        known: Map<String, Long>, now: Long, parts: List<BookSourcePart>,
-        excluded: Set<String> = emptySet(), rescue: Boolean = false): List<BookSource> {
-        val available = parts.filter { it.bookSourceUrl != primarySource && it.bookSourceUrl !in excluded }
+    private fun selectCandidates(book: Book, primarySource: String, config: Configuration,
+        known: Map<String, Long>, now: Long, excluded: Set<String>, rescue: Boolean): List<BookSource> {
         val ids = synchronized(healthLock) {
-            val plan = CandidateScheduler.choose(available.map {
-                val priority = if (!rescue) 0 else when {
-                    it.weight > 0 -> 0
-                    it.respondTime in 1L until 15_000L -> 1
-                    else -> 2
-                }
-                CandidateScheduler.Candidate(it.bookSourceUrl, it.bookSourceUrl in known, it.customOrder, priority,
-                    known[it.bookSourceUrl] ?: 0)
-            }, readHealth(book, configuration), now, candidateLimit)
+            val plan = config.catalogue.choose(readHealth(book, config.hash), now, config.limit,
+                known, excluded + primarySource, rescue)
             // Advance immediately: concurrent preloads do not all retry the same unknown prefix.
             // No failure is recorded until an attempt completes; caller cancellation is harmless.
-            saveHealth(book, configuration, plan.state)
+            saveHealth(book, config.hash, plan.state)
             plan.candidates.map { it.id }
         }
         return ids.mapNotNull { id -> appDb.bookSourceDao.getBookSource(id)
@@ -190,40 +181,24 @@ object MultiSourceManager {
         } finally { database.endTransaction() }
     }
 
-    private fun configuration(): String = synchronized(configurationLock) {
+    private fun configuration(): Configuration = synchronized(configurationLock) {
         repeat(3) {
             val revision = databaseSourceRevision()
             val limit = candidateLimit
             savedConfiguration?.takeIf { it.revision == revision && it.limit == limit }
-                ?.let { return@synchronized it.hash }
-            // Stream the rules only after a real source edit, never materialize all full models.
-            val fingerprint = fingerprint(limit)
+                ?.let { return@synchronized it }
+            val candidates = ArrayList<CandidateScheduler.Candidate>()
+            val fingerprint = SourceRuleIndex.fingerprint(appDb.openHelper.readableDatabase, limit, VERSION, candidates)
             if (databaseSourceRevision() == revision && candidateLimit == limit) {
-                savedConfiguration = Configuration(revision, limit, fingerprint)
-                return@synchronized fingerprint
+                val config = Configuration(revision, limit, fingerprint, CandidateScheduler.Catalogue(candidates))
+                savedConfiguration = config
+                return@synchronized config
             }
         }
         // Concurrent imports must not make an older cache appear valid. Callers retain raw text.
         error("Source configuration changed during comparison")
     }
-    private fun fingerprint(limit: Int, cacheVersion: Int = VERSION): String = StreamingHash.sha256 { writer ->
-        StreamingHash.field(writer, "database-config-v2:$cacheVersion:$limit")
-        // A large imported library may contain tens of thousands of full rule sets. A
-        // windowed cursor keeps only a small database window, rather than all models,
-        // all JSON strings and their concatenated copy alive at the same time.
-        appDb.openHelper.readableDatabase.query(
-            "select * from book_sources where enabled = 1 and bookSourceType = 0 " +
-                "order by customOrder, bookSourceUrl"
-        ).use { cursor ->
-            cursor.columnNames.forEach { StreamingHash.field(writer, it) }
-            while (cursor.moveToNext()) {
-                writer.write("row:")
-                for (column in 0 until cursor.columnCount) {
-                    StreamingHash.field(writer, if (cursor.isNull(column)) null else cursor.getString(column))
-                }
-            }
-        }
-    }
+
     private fun read(file: File): Saved? = runCatching {
         if (!file.isFile || file.length() > 4_000_000) null
         else GSON.fromJson(file.readText(), Saved::class.java)
@@ -249,7 +224,7 @@ object MultiSourceManager {
         if (!enabled || !book.isOnLineTxt || chapter.isVolume) return null
         val saved = read(file(book, chapter)) ?: return null
         val foreground = ReadBook.book?.bookUrl == book.bookUrl && ReadBook.durChapterIndex == chapter.index
-        return if (saved.result.text.isNotBlank() && valid(saved, raw, configuration(), foreground)) saved.result.text else null
+        return if (saved.result.text.isNotBlank() && valid(saved, raw, configuration().hash, foreground)) saved.result.text else null
     }
 
     /**
@@ -262,14 +237,15 @@ object MultiSourceManager {
         val saved = read(file(book, chapter)) ?: return@runCatching null
         if (saved.result.text.isBlank() || saved.result.text.length > 250_000) return@runCatching null
         if (saved.version == VERSION) {
-            return@runCatching saved.takeIf { valid(it, raw, configuration()) }?.result?.text
+            return@runCatching saved.takeIf { valid(it, raw, configuration().hash) }?.result?.text
         }
         if (saved.version !in 1 until VERSION || saved.originalHash != hash(raw) ||
             System.currentTimeMillis() - saved.created !in 0..MAX_AGE) return@runCatching null
         val compatible = synchronized(configurationLock) {
             val revision = databaseSourceRevision()
             val limit = candidateLimit
-            val matches = saved.configuration == fingerprint(limit, cacheVersion = saved.version)
+            val matches = saved.configuration ==
+                SourceRuleIndex.fingerprint(appDb.openHelper.readableDatabase, limit, saved.version)
             matches && revision == databaseSourceRevision() && limit == candidateLimit && enabled
         }
         saved.result.text.takeIf { compatible }
@@ -402,16 +378,14 @@ object MultiSourceManager {
         val known = appDb.searchBookDao.changeSourceByGroup(book.name, book.author, "")
             .filter { IdentityMatcher.sameBook(bookIdentity(book), BookIdentity(it.name, it.author), ChineseUtils::t2s) }
             .associateBy { it.origin }
-        val knownAt = ConcurrentHashMap(known.mapValues { it.value.time })
-        val parts = appDb.bookSourceDao.allTextEnabledPart
+        val knownAt = known.mapValuesTo(ConcurrentHashMap<String, Long>()) { it.value.time }
         val attempted = hashSetOf<String>()
         val outcomes = ConcurrentHashMap<String, CandidateScheduler.Outcome>()
         val now = System.currentTimeMillis()
         var recovered: OpeningRecovery? = null
         withTimeoutOrNull(25_000L) {
             for (wave in 0 until 4) {
-                val batch = selectCandidates(book, book.origin, config, known.mapValues { it.value.time },
-                    now, parts, attempted, true)
+                val batch = selectCandidates(book, book.origin, config, knownAt, now, attempted, true)
                 if (batch.isEmpty()) break
                 attempted += batch.map { it.bookSourceUrl }
                 val results = supervisorScope {
@@ -448,8 +422,8 @@ object MultiSourceManager {
             }
         }
         coroutineContext.ensureActive()
-        if (!enabled || config != configuration()) return@withContext null
-        recordHealth(book, config, outcomes, System.currentTimeMillis(), knownAt)
+        if (!enabled || config.hash != configuration().hash) return@withContext null
+        recordHealth(book, config.hash, outcomes, System.currentTimeMillis(), knownAt)
         recovered
     }
 
@@ -476,7 +450,7 @@ object MultiSourceManager {
                 val foreground = ReadBook.book?.bookUrl == book.bookUrl && ReadBook.durChapterIndex == chapter.index
                 // A failed rescue is diagnostic metadata, never readable content. New manual
                 // search results can become available without editing any source rule.
-                read(file(book, chapter))?.takeIf { it.result.text.isNotBlank() && valid(it, raw, config, foreground) }
+                read(file(book, chapter))?.takeIf { it.result.text.isNotBlank() && valid(it, raw, config.hash, foreground) }
                     ?.let { return@withLock it.result.text }
                 val battery = appCtx.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
                 if (!foreground && (battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 100) in 1..15) return@withLock raw
@@ -491,9 +465,10 @@ object MultiSourceManager {
                 val known = appDb.searchBookDao.changeSourceByGroup(book.name, book.author, "")
                     .filter { IdentityMatcher.sameBook(bookIdentity(book), BookIdentity(it.name, it.author), ChineseUtils::t2s) }
                     .associateBy { it.origin }
-                val attemptedKnownAt = ConcurrentHashMap(known.mapValues { it.value.time })
+                // Any metadata discovered during this attempt belongs to a source
+                // excluded from later waves. A single map also serves outcome recording.
+                val attemptedKnownAt = known.mapValuesTo(ConcurrentHashMap<String, Long>()) { it.value.time }
                 val now = System.currentTimeMillis()
-                val parts = appDb.bookSourceDao.allTextEnabledPart
                 val candidates = mutableListOf<BookSource>()
                 val rescue = raw.isBlank()
                 val hasNotice = ChapterContentPolicy.hasRepairNotice(raw)
@@ -537,8 +512,8 @@ object MultiSourceManager {
                     // across an imported library. Each merge contains at most one bounded batch,
                     // so unusable earlier candidates cannot crowd out later matching content.
                     for (wave in 0 until 4) {
-                        val batch = selectCandidates(book, primarySource.bookSourceUrl, config, known.mapValues { it.value.time },
-                            now, parts, candidates.mapTo(hashSetOf()) { it.bookSourceUrl }, needsRecovery)
+                        val batch = selectCandidates(book, primarySource.bookSourceUrl, config, attemptedKnownAt,
+                            now, candidates.mapTo(hashSetOf()) { it.bookSourceUrl }, needsRecovery)
                         if (batch.isEmpty()) break
                         candidates += batch
                         found.clear()
@@ -584,15 +559,15 @@ object MultiSourceManager {
                     outcomes[it.bookSourceUrl] = CandidateScheduler.Outcome.TIMEOUT
                 }
                 val result = selectedResult ?: merger.merge(primary, emptyList())
-                if (enabled && config == configuration()) {
-                    recordHealth(book, config, outcomes, System.currentTimeMillis(), attemptedKnownAt)
-                    write(file(book, chapter), Saved(VERSION, now, config, hash(raw), result,
+                if (enabled && config.hash == configuration().hash) {
+                    recordHealth(book, config.hash, outcomes, System.currentTimeMillis(), attemptedKnownAt)
+                    write(file(book, chapter), Saved(VERSION, now, config.hash, hash(raw), result,
                         failures.values.toList(), foregroundAttempted = foreground))
                     // Bound disk usage without touching the original book cache.
                     directory.listFiles()?.filter { it.extension == "json" }?.sortedByDescending { it.lastModified() }
                         ?.drop(1200)?.forEach { it.delete() }
                 }
-                if (enabled && config == configuration()) result.text else raw
+                if (enabled && config.hash == configuration().hash) result.text else raw
             }
         }
 
@@ -600,11 +575,24 @@ object MultiSourceManager {
         val positionNote = if (ReadBook.isSavedPositionHeld(book, chapter))
             "為保留原來閱讀位置，本章暫時沿用已讀版本。重新處理後可選擇使用新正文。\n" else ""
         val saved = read(file(book, chapter)) ?: return positionNote + "本章尚未處理。原書源正文仍可正常閱讀。"
-        val currentSources = appDb.bookSourceDao.allTextEnabledPart
-        val raw = io.legado.app.help.book.BookHelp.getContent(book, chapter, allowMultiSource = false).orEmpty()
         if (!enabled) return "多源功能已關閉。下次載入章節使用原書源正文；目前閱讀及朗讀維持不變。"
-        if (!valid(saved, raw, configuration())) return positionNote + "本章的舊拼接結果已失效。下次載入時重新核對來源；目前正文維持不變。"
-        val names = currentSources.associate { it.bookSourceUrl to it.bookSourceName }
+        val names = try {
+            val raw = io.legado.app.help.book.BookHelp.getContent(book, chapter, allowMultiSource = false).orEmpty()
+            if (!valid(saved, raw, configuration().hash)) {
+                return positionNote + "本章的舊拼接結果已失效。下次載入時重新核對來源；目前正文維持不變。"
+            }
+            saved.result.usedSourceIds.associateWith { id ->
+                appDb.openHelper.readableDatabase.query(
+                    "select bookSourceName from book_sources where bookSourceUrl = ? and enabled = 1 and bookSourceType = 0",
+                    arrayOf(id)
+                ).use { if (it.moveToFirst()) it.getString(0) else null }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The details dialog can race a large import or automatic cleanup.
+            return positionNote + "暫時無法核對書源，請稍後再試。目前正文維持不變。"
+        }
         return buildString {
             append(positionNote)
             appendLine(if (saved.result.merged) "本章已使用多源補全" else "本章使用單源正文")

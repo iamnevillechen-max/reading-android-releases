@@ -365,7 +365,7 @@ object BookHelp {
             CloudContentCache.retained(book, bookChapter) != null
         } else {
             val file = downloadDir.getFile(cacheFolderName, book.getFolderName(), bookChapter.getFileName())
-            file.exists() && (!book.isOnLineTxt || file.length() > 0)
+            file.isFile && (!book.isOnLineTxt || file.length() > 0)
         }
     }
 
@@ -425,8 +425,8 @@ object BookHelp {
             book.getFolderName(),
             bookChapter.getFileName()
         )
-        if (file.exists()) {
-            val string = file.readText()
+        val string = readCachedText(file)
+        if (string != null) {
             if (string.isEmpty() || book.isOnLineTxt &&
                 io.legado.app.model.multisource.core.ChapterContentPolicy.missing(string, bookChapter.title)) {
                 return if (allowMultiSource) rescuedContent(book, bookChapter) else null
@@ -443,6 +443,16 @@ object BookHelp {
         // A failed primary may have been rescued without ever creating an original cache file.
         // Reuse that separately validated result; never write it into the primary source cache.
         return if (allowMultiSource) rescuedContent(book, bookChapter) else null
+    }
+
+    // Cache cleanup and external storage changes can race the open/read, even after isFile.
+    // Preserve the original path and let the normal cache-miss path recover this chapter.
+    private fun readCachedText(file: File): String? = try {
+        if (file.isFile) file.readText() else null
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun rescuedContent(book: Book, chapter: BookChapter): String? =

@@ -203,13 +203,36 @@ class DiscoveryLoadingTest {
         val vm = rssModel()
         main { vm.ensureAggregate() }
         await { !vm.isLoading && vm.aggregateArticles.value.orEmpty().size == 8 }
+        // A menu publication or a foreground resume must not silently fetch the next batch.
+        main { vm.resumeAggregate() }
+        SystemClock.sleep(400)
+        assertFalse(fixture.feedRequests.contains("new"))
+        assertEquals(8, fixture.feedRequests.size)
         assertFalse(vm.aggregateArticles.value.orEmpty().any { it.title == "Owned article $token new" })
         main { vm.loadAggregate() }
         await { !vm.isLoading && vm.aggregateArticles.value.orEmpty().any { it.title == "Owned article $token new" } }
         assertFalse("A later batch cannot reuse the pre-edit dynamic route", vm.aggregateArticles.value.orEmpty().any { it.title == "Owned article $token old" })
     }
 
+    @Test(timeout = 20_000)
+    fun emptyFirstFeedBatchContinuesWithoutScrollingAndStopsAfterFirstResults() = owned {
+        val initial = (0 until 8).map { index -> feed(index, "$category::" + fixture.base(index) + "/empty.xml") }
+        val following = (8 until 17).map { index -> feed(index, "$category::" + fixture.base(index) + "/rss/more-$index.xml") }
+        installFeeds(*(initial + following).toTypedArray())
+        val vm = rssModel()
+        main { vm.ensureAggregate() }
+        await(10_000) { !vm.isLoading && vm.aggregateArticles.value.orEmpty().size == 8 }
+        main { vm.resumeAggregate() }
+        SystemClock.sleep(400)
+        assertEquals((8 until 16).map { "more-$it" }.toSet(), fixture.feedRequests.toSet())
+        assertEquals(8, fixture.feedRequests.size)
+        main { vm.loadAggregate() }
+        await { !vm.isLoading && vm.aggregateArticles.value.orEmpty().size == 9 }
+        assertEquals(9, fixture.feedRequests.size)
+    }
+
     private inner class LoadingServer : NanoHTTPD(0) {
+        val feedRequests = CopyOnWriteArrayList<String>()
         val release = CountDownLatch(1)
         val started = CountDownLatch(1)
         val dynamicStarted = CountDownLatch(1)
@@ -238,8 +261,13 @@ class DiscoveryLoadingTest {
                     started.countDown(); release.await(25, TimeUnit.SECONDS)
                     return rssResponse("blocked-" + session.uri.substringAfterLast('/'))
                 }
+                if (session.uri == "/empty.xml") {
+                    return newFixedLengthResponse(Response.Status.OK, "application/rss+xml",
+                        "<rss version='2.0'><channel><title>Owned empty</title></channel></rss>")
+                }
                 if (session.uri.startsWith("/rss/")) {
                     val label = session.uri.substringAfterLast('/').substringBefore('.')
+                    feedRequests.add(label)
                     return rssResponse(label)
                 }
                 return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Owned fixture not found")

@@ -24,6 +24,7 @@ import io.legado.app.utils.GSON
 import io.legado.app.model.multisource.SourceRequestGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
@@ -67,6 +68,7 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
     private var metadataCursor = AggregateLoader.Cursor()
     private var articleCursor = AggregateLoader.Cursor()
     private val preparedSources = ConcurrentHashMap.newKeySet<String>()
+    private val waitingForMenu = ConcurrentHashMap.newKeySet<String>()
     private val pendingSortCacheInvalidations = ConcurrentHashMap.newKeySet<String>()
     private var aggregateConfigFingerprint: String? = null
     private var aggregateCloudRevision: String? = null
@@ -107,16 +109,30 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
         if (aggregateConfigFingerprint == null && aggregateJob?.isActive == true) return
         resumeCheckJob?.cancel()
         val checkingGeneration = aggregateGeneration
-        resumeCheckJob = viewModelScope.launch(IO) {
-            val fingerprint = AggregationDatabaseRevision.rssSources()
+        resumeCheckJob = viewModelScope.launch(Main) {
+            val fingerprint = withContext(IO) { AggregationDatabaseRevision.rssSources() }
             if (checkingGeneration != aggregateGeneration) return@launch
             resumeCheckJob = null
-            val menusChanged = aggregateCategory != null && aggregateCategoryRevision != RssCategoryCatalogue.snapshots.value.revision
-            if (fingerprint != aggregateConfigFingerprint || menusChanged) {
-                if (fingerprint == aggregateConfigFingerprint && aggregateJob?.isActive == true) return@launch
+            if (fingerprint != aggregateConfigFingerprint) {
                 loadAggregate(refresh = true, clearSortCache = false, preserveLoaded = true)
-            } else if (aggregateJob?.isActive != true && aggregateArticles.value.isNullOrEmpty()) {
-                loadAggregate(refresh = aggregateRoutes.isEmpty(), clearSortCache = false)
+                return@launch
+            }
+            if (isLoading) return@launch
+            // Resolving our own eight menus also publishes a revision. That is not a request
+            // to re-read every RSS rule, reset both cursors and start another page.
+            val revision = RssCategoryCatalogue.snapshots.value.revision
+            if (aggregateCategory != null && aggregateCategoryRevision != revision) {
+                aggregateCategoryRevision = revision
+                val ready = waitingForMenu.filter { RssCategoryCatalogue.hasMenu(it) }
+                for (id in ready) {
+                    waitingForMenu.remove(id)
+                    preparedSources.remove(id)
+                }
+                if (ready.isNotEmpty()) loadFinallyLiveData.value = true
+            }
+            if (aggregateArticles.value.isNullOrEmpty() &&
+                (preparedSources.size < aggregateSources.size || aggregateRoutes.any { !it.exhausted })) {
+                loadAggregate(refresh = aggregateRoutes.isEmpty() && preparedSources.isEmpty(), clearSortCache = false)
             }
         }
     }
@@ -139,6 +155,7 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
         isLoading = true
         val generation = aggregateGeneration
         aggregateJob = viewModelScope.launch(IO) {
+            var continueEmpty = false
             try {
                 if (refresh) {
                     val enabledSources = appDb.rssSourceDao.all.filter { it.enabled && !CloudReader.isRemote(it) }
@@ -160,6 +177,7 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
                             .map { it.copy(source = byId.getValue(it.source.sourceUrl)) }
                         aggregateBuckets.keys.retainAll(aggregateRoutes.mapTo(hashSetOf()) { it.key })
                         preparedSources.retainAll(retained)
+                        waitingForMenu.retainAll(retained)
                         pendingSortCacheInvalidations.retainAll(retained)
                         metadataCursor = AggregateLoader.Cursor()
                         articleCursor = AggregateLoader.Cursor()
@@ -214,6 +232,7 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
 
+                val preparedBefore = preparedSources.size
                 val previousRoutes = aggregateRoutes.toList()
                 val pendingMetadata = aggregateSources.any { it.sourceUrl !in preparedSources }
                 val existingArticles = !preserveLoaded && previousRoutes.any { !it.exhausted }
@@ -235,8 +254,9 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
                                 claims = claims, fetch = { source ->
                                     work.withPermit {
                                         // Catalogue and article preparation share one source mutex/native sort cache.
-                                        RssCategoryCatalogue.resolve(source, refresh = source.sourceUrl in pendingSortCacheInvalidations)
-                                            .filter { RssCategories.includesSort(source, it.first, aggregateCategory) }
+                                        val menu = RssCategoryCatalogue.resolve(source, refresh = source.sourceUrl in pendingSortCacheInvalidations)
+                                        if (menu.isEmpty()) return@withPermit null
+                                        menu.filter { RssCategories.includesSort(source, it.first, aggregateCategory) }
                                             .map { Route(source, it.first, it.second) }
                                     }
                                 }, onResult = { index, routes ->
@@ -244,7 +264,10 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
                                         if (generation == aggregateGeneration) {
                                             preparedSources.add(aggregateSources[index].sourceUrl)
                                             pendingSortCacheInvalidations.remove(aggregateSources[index].sourceUrl)
-                                            if (routes == null) failures++ else aggregateRoutes = aggregateRoutes + routes
+                                            if (routes == null) {
+                                                failures++
+                                                waitingForMenu.add(aggregateSources[index].sourceUrl)
+                                            } else aggregateRoutes = aggregateRoutes + routes
                                         }
                                     }
                                     if (generation == aggregateGeneration) routes?.firstOrNull()?.let { route ->
@@ -270,8 +293,12 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
                     generation == aggregateGeneration
                 }
                 if (failures > 0) loadErrorLiveData.postValue(context.getString(io.legado.app.R.string.aggregation_failures, failures))
-                loadFinallyLiveData.postValue(aggregateRoutes.any { !it.exhausted } ||
-                    aggregateSources.any { it.sourceUrl !in preparedSources })
+                val moreSources = aggregateSources.any { it.sourceUrl !in preparedSources }
+                // There is nothing to scroll on an empty first page. Only continue when
+                // this round made progress, so a timeout cannot start an endless retry.
+                continueEmpty = moreSources && preparedSources.size > preparedBefore && merged.isEmpty() &&
+                    aggregateArticles.value.isNullOrEmpty()
+                loadFinallyLiveData.postValue(aggregateRoutes.any { !it.exhausted } || moreSources)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (generation == aggregateGeneration) {
@@ -279,9 +306,12 @@ class RssArticlesViewModel(application: Application) : BaseViewModel(application
                     loadFinallyLiveData.postValue(false)
                 }
             } finally {
-                if (generation == aggregateGeneration) {
-                    isLoading = false; aggregateJob = null
-                    if (aggregateCategory != null && aggregateCategoryRevision != RssCategoryCatalogue.snapshots.value.revision) resumeAggregate()
+                withContext(Main + NonCancellable) {
+                    if (generation != aggregateGeneration) return@withContext
+                    isLoading = false
+                    aggregateJob = null
+                    if (continueEmpty) loadAggregate()
+                    else if (aggregateCategory != null && aggregateCategoryRevision != RssCategoryCatalogue.snapshots.value.revision) resumeAggregate()
                 }
             }
         }

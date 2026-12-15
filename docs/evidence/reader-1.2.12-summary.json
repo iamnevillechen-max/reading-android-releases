@@ -104,5 +104,34 @@
   "handset": {
     "installationRequested": false,
     "userCrashTraceAvailable": false
+  },
+  "publication": {
+    "release": "https://github.com/iamnevillechen-max/reading-android-releases/releases/tag/v1.2.12",
+    "latestVersion": "1.2.12",
+    "stableUpdateManifestVerified": true,
+    "serverAssetsChecked": 4,
+    "publicDownloads": [
+      {
+        "file": "Reader.apk",
+        "bytes": 30840714,
+        "sha256": "fab5db0a49937551e5985e7399c681a3517a14a4d6c6fbdfcb3f5c9ca085afa8"
+      },
+      {
+        "file": "Reader-1.2.12-source.zip",
+        "bytes": 9814448,
+        "sha256": "abf42aa938c21d82934dd6332c972994aae3baba5d1a7b55b52333dd495f7138"
+      },
+      {
+        "file": "VerifiedBookSources.json",
+        "bytes": 34895,
+        "sha256": "f2abd814950973cc87a9ee7b0a1c5101252635fa6089f9b6eb88454479a50ee1"
+      },
+      {
+        "file": "update.json",
+        "bytes": 814,
+        "sha256": "6122845a27ed147f1f11436f9a44ea82a5912863f79fb880c5751502b2a0e6df"
+      }
+    ],
+    "verificationRun": "https://github.com/iamnevillechen-max/reading-android-releases/actions/runs/48932130020"
   }
 }

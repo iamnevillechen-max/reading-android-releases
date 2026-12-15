@@ -155,4 +155,25 @@ class CandidateSchedulerTest {
         assertTrue(second.state.history.isEmpty())
         assertTrue(CandidateScheduler.choose(sources, second.state, 0, 6).candidates.isNotEmpty())
     }
+
+    @Test fun sharedCatalogueKeepsRotationAndPerBookPrioritiesAcrossThirtyThousandSources() {
+        val sources = sources(30_000).map { it.copy(priority = if (it.order == 29_999) 0 else 2) }
+        val catalogue = CandidateScheduler.Catalogue(sources.reversed())
+        val initial = CandidateScheduler.State()
+        val normal = catalogue.choose(initial, 0, 3, emptyMap(), setOf("source-0"), rescue = false)
+        assertEquals(listOf("source-1", "source-2", "source-3"), normal.candidates.map { it.id })
+        assertSame(sources[1], normal.candidates.first())
+        val rescue = catalogue.choose(initial, 0, 3, emptyMap(), setOf("source-0"), rescue = true)
+        assertEquals(listOf("source-29999", "source-1", "source-2"), rescue.candidates.map { it.id })
+        val known = mapOf("source-26000" to 3L, "source-25000" to 4L, "source-20000" to 3L)
+        val hit = CandidateScheduler.record(normal.state, "source-50", CandidateScheduler.Outcome.SUCCESS, 0)
+        val preferred = catalogue.choose(hit, 1, 3, known, emptySet(), false)
+        assertEquals(listOf("source-50", "source-20000", "source-26000"), preferred.candidates.map { it.id })
+        val next = catalogue.choose(preferred.state, 1, 2, known, preferred.candidates.mapTo(hashSetOf()) { it.id }, false)
+        assertEquals(listOf("source-25000", "source-25001"), next.candidates.map { it.id })
+        // Excluding the previous cursor starts the next wave at the first remaining source.
+        val again = catalogue.choose(normal.state, 1, 1, emptyMap(), setOf("source-3"), false)
+        assertSame(sources[0], again.candidates.single())
+        assertSame(sources[4], catalogue.choose(normal.state, 1, 1, emptyMap(), emptySet(), false).candidates.single())
+    }
 }

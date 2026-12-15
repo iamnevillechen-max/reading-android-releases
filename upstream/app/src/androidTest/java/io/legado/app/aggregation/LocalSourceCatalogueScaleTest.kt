@@ -41,17 +41,17 @@ class LocalSourceCatalogueScaleTest {
                 }
             }
             val seeded = SystemClock.elapsedRealtime()
-            val metadata = database.bookSourceDao.aggregateExploreSpecs
+            val metadata = database.bookSourceDao.aggregateExploreParts
             assertEquals(21_149, metadata.size)
-            assertEquals("https://owned-scale.invalid/0", metadata.first().source.bookSourceUrl)
-            assertEquals("https://owned-scale.invalid/21148", metadata.last().source.bookSourceUrl)
-            val parts = metadata.associate { it.source.bookSourceUrl to it.source }
+            assertEquals("https://owned-scale.invalid/0", metadata.first().bookSourceUrl)
+            assertEquals("https://owned-scale.invalid/21148", metadata.last().bookSourceUrl)
+            val parts = metadata.associateBy { it.bookSourceUrl }
             ExploreCatalogue(isolated).use { store ->
                 metadata.chunked(100).forEach { batch ->
                     store.replaceAll(batch.map { spec ->
-                        spec.source to ExploreLiteralRules.parse(spec.menu.orEmpty()).map { kind ->
-                            ExploreRoute(spec.source, kind.title, requireNotNull(kind.url),
-                                LocalCategoryPolicy.category(kind.title, spec.source.bookSourceGroup), "owned-${spec.source.bookSourceUrl}")
+                        spec to ExploreLiteralRules.parse(database.bookSourceDao.exploreMenu(spec.bookSourceUrl).orEmpty()).map { kind ->
+                            ExploreRoute(spec, kind.title, requireNotNull(kind.url),
+                                LocalCategoryPolicy.category(kind.title, spec.bookSourceGroup), "owned-${spec.bookSourceUrl}")
                         }
                     })
                 }

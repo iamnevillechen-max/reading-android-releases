@@ -29,6 +29,7 @@ import io.legado.app.databinding.ActivityBookSourceBinding
 import io.legado.app.databinding.DialogEditTextBinding
 import io.legado.app.help.DirectLinkUpload
 import io.legado.app.help.config.LocalConfig
+import io.legado.app.help.source.BookSourceCleanup
 import io.legado.app.help.source.BookSourceRemovalStore
 import io.legado.app.lib.dialogs.alert
 import io.legado.app.lib.theme.primaryColor
@@ -175,6 +176,7 @@ class BookSourceActivity : VMBaseActivity<ActivityBookSourceBinding, BookSourceV
     override fun onCompatOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.menu_add_book_source -> startActivity<BookSourceEditActivity>()
+            R.id.menu_source_cleanup -> showSourceCleanup()
             R.id.menu_review_missing_sources -> showMissingSources(restore = false)
             R.id.menu_restore_removed_sources -> showMissingSources(restore = true)
             R.id.menu_import_qr -> qrResult.launch()
@@ -271,6 +273,29 @@ class BookSourceActivity : VMBaseActivity<ActivityBookSourceBinding, BookSourceV
             searchView.setQuery("group:${item.title}", true)
         }
         return super.onCompatOptionsItemSelected(item)
+    }
+
+    private fun showSourceCleanup() {
+        viewModel.execute(scope = lifecycleScope) { BookSourceCleanup.currentCounts() }.onSuccess { counts ->
+            val active = BookSourceCleanup.enabled
+            val state = if (active) R.string.source_cleanup_on else R.string.source_cleanup_off
+            val action = if (active) R.string.source_cleanup_stop else R.string.source_cleanup_start
+            fun change(enable: Boolean, restore: Boolean = false) {
+                viewModel.execute(scope = lifecycleScope) {
+                    BookSourceCleanup.configure(enable, restore)
+                }.onSuccess { toastOnUi(getString(R.string.source_cleanup_changed, it.total)) }
+                    .onError { toastOnUi(R.string.source_review_error) }
+            }
+            val dialog = AlertDialog.Builder(this@BookSourceActivity)
+                .setTitle(R.string.source_cleanup)
+                .setMessage(getString(R.string.source_cleanup_status, getString(state), counts.sources, counts.discovery))
+                .setPositiveButton(action) { _, _ -> change(!active) }
+                .setNegativeButton(android.R.string.cancel, null)
+            if (counts.total > 0) dialog.setNeutralButton(R.string.source_cleanup_restore) { _, _ ->
+                change(false, restore = true)
+            }
+            dialog.show()
+        }.onError { toastOnUi(R.string.source_review_error) }
     }
 
     private fun showMissingSources(restore: Boolean) {

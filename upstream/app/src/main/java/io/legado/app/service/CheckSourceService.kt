@@ -19,6 +19,7 @@ import io.legado.app.exception.NoStackTraceException
 import io.legado.app.exception.TocEmptyException
 import io.legado.app.help.IntentData
 import io.legado.app.help.config.AppConfig
+import io.legado.app.help.source.BookSourceCleanup
 import io.legado.app.help.source.exploreKinds
 import io.legado.app.model.CheckSource
 import io.legado.app.model.Debug
@@ -125,7 +126,8 @@ class CheckSourceService : BaseService() {
                 )
                 upNotification()
                 appDb.bookSourceDao.update(it)
-            }.onCompletion {
+            }.onCompletion { cause ->
+                if (cause == null) BookSourceCleanup.runAutomatic(afterCheck = true)
                 stopSelf()
             }.collect()
         }
